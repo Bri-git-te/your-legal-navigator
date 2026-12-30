@@ -11,7 +11,8 @@
 
    Visitor pages only ever READ published guides. We use the browser's
    built-in fetch() for that, so visitors do not have to download the larger
-   Supabase library (only the admin area needs it – see admin-store.js).
+   Supabase library (only the admin area and the private preview need it –
+   see admin-store.js and gate.js).
    ========================================================================== */
 (function () {
   'use strict';
@@ -60,15 +61,46 @@
 
   /* ---------- SUPABASE MODE: read from the database ---------- */
 
+  /* The "pass" shown to the database with every request. Normally this is
+     the public publishable key from config.js (an ordinary visitor). While
+     the site is private, gate.js swaps in the pass of the person who has
+     signed in, by calling useToken(). */
+  let pass = key;
+
+  function useToken(token) {
+    pass = token || key;
+  }
+
   /* Ask the database's web address (REST API) for rows.
-     The "apikey" is the public publishable key from config.js. The database
-     rules (supabase/schema.sql) only let it read PUBLISHED guides. */
-  function restGet(path) {
+     The database rules (supabase/schema.sql) decide what comes back: only
+     PUBLISHED guides, and while the site is private only for people who
+     have signed in. */
+  function restFetch(path) {
     return fetch(url + '/rest/v1/' + path, {
-      headers: { apikey: key, Authorization: 'Bearer ' + key, Accept: 'application/json' },
-    }).then((response) => {
+      headers: { apikey: key, Authorization: 'Bearer ' + pass, Accept: 'application/json' },
+    });
+  }
+
+  function restGet(path) {
+    return restFetch(path).then((response) => {
       if (!response.ok) throw new Error('The guides could not be loaded (error ' + response.status + ').');
       return response.json();
+    });
+  }
+
+  /* Is the whole site private at the moment?  -> true or false
+     (The switch is in the admin area: "Who can see the site".)
+     This answer only decides what the PAGE shows. The database applies the
+     same switch by itself, so changing the answer here unlocks nothing. */
+  function siteIsPrivate() {
+    if (mode === 'demo') return Promise.resolve(false);
+    return restFetch('site_settings?select=is_private&limit=1').then((response) => {
+      /* 404 = the database has no switch yet (supabase/schema.sql from
+         before this feature). Such a database is open to visitors. */
+      if (response.status === 404) return false;
+      if (!response.ok) throw new Error('The site could not be loaded (error ' + response.status + ').');
+      /* No row at all should never happen; if it does, stay closed. */
+      return response.json().then((rows) => !rows.length || rows[0].is_private !== false);
     });
   }
 
@@ -99,6 +131,8 @@
     supabaseKey: key,
     listPublished: listPublished,
     getPublished: getPublished,
+    siteIsPrivate: siteIsPrivate,
+    useToken: useToken,
     demo: { read: demoRead, write: demoWrite }, // used by admin-store.js
   };
 })();

@@ -16,7 +16,10 @@
     <link rel="stylesheet" href="css/base.css" />
     <link rel="stylesheet" href="css/site.css" />
   </head>
-  <body>
+  <!-- "gate-wait" keeps the main part of the page hidden for a moment, until
+       js/gate.js knows whether the site is private (sign-in needed) or public. -->
+  <body class="gate-wait">
+    <noscript><p class="notice noscript-note">This site needs JavaScript. Please switch it on in your browser and reload the page.</p></noscript>
     <a class="skip-link" href="#main">Skip to main content</a>
 
     <header class="site-header">
@@ -67,6 +70,8 @@
     <script defer src="data/sample-flows.js"></script>
     <script defer src="js/util.js"></script>
     <script defer src="js/store.js"></script>
+    <script defer src="js/auth.js"></script>
+    <script defer src="js/gate.js"></script>
     <script defer src="js/home.js"></script>
   </body>
 </html>

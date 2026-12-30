@@ -74,32 +74,10 @@
     container.hidden = false;
   }
 
-  /* The sign-in form on admin/index.html */
+  /* The sign-in form on admin/index.html (the form itself is shared with
+     the private preview: see wireLogin in js/auth.js). */
   function showLogin(options) {
-    const section = options.login;
-    const form = section.querySelector('form');
-    const message = section.querySelector('[data-login-error]');
-    const button = form.querySelector('button[type="submit"]');
-    section.hidden = false;
-    form.elements.email.focus();
-
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      message.hidden = true;
-      button.disabled = true;
-      button.textContent = 'Signing in…';
-      try {
-        await adminStore.signIn(form.elements.email.value.trim(), form.elements.password.value);
-        window.location.reload(); // start again, now signed in
-      } catch (error) {
-        message.textContent = error.message;
-        message.hidden = false;
-        button.disabled = false;
-        button.textContent = 'Sign in';
-        form.elements.password.value = '';
-        form.elements.password.focus();
-      }
-    });
+    YLN.auth.wireLogin(options.login, adminStore.signIn, () => window.location.reload()); // start again, now signed in
   }
 
   /* A pop-up asking the admin to confirm something.

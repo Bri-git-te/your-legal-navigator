@@ -411,3 +411,90 @@
     font-size: 12pt;
   }
 }
+
+/* PRIVATE PREVIEW (js/gate.js) ----------------------------------------------
+   While the site is private, visitor pages show a sign-in card instead of
+   their content. */
+
+/* Hide the main part of the page until gate.js knows what to show. */
+.gate-wait main {
+  visibility: hidden;
+}
+
+.noscript-note {
+  max-width: 40rem;
+  margin: var(--space-6) auto;
+}
+
+/* The bar a signed-in person sees above a private site. */
+.preview-bar {
+  background: var(--color-text);
+  color: var(--color-text-inverse);
+  font-size: var(--text-sm);
+}
+
+.preview-bar .wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+
+.preview-bar p {
+  overflow-wrap: anywhere;
+}
+
+.preview-bar-button {
+  padding: var(--space-1) var(--space-3);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.preview-bar-button:hover {
+  background: var(--color-text-inverse);
+  color: var(--color-text);
+}
+
+.preview-bar-button:focus-visible {
+  outline-color: var(--color-text-inverse); /* the usual blue outline would not show on the dark bar */
+}
+
+/* SIGN-IN CARD (the admin area and the private preview) --------------------- */
+.login-card {
+  max-width: 26rem;
+  margin: var(--space-10) auto;
+  padding: var(--space-8);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.login-card h1 {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+}
+
+.login-card form {
+  margin-top: var(--space-5);
+}
+
+.login-card .notice {
+  margin-bottom: var(--space-5);
+}
+
+.login-actions {
+  margin-top: var(--space-6);
+}
+
+.login-foot {
+  margin-top: var(--space-5);
+}
