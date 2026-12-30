@@ -7,6 +7,7 @@
    Each guide shows who created it, who changed it last and who published
    it. The ACTIVITY LOG at the bottom lists everything that has happened to
    every guide (including deleted ones) and can be downloaded as a file.
+   The "Who can see the site" box at the top is in admin-visibility.js.
    ========================================================================== */
 (function () {
   'use strict';
@@ -31,6 +32,8 @@
     document.getElementById('export-all-button').addEventListener('click', exportAll);
     refresh();
     refreshActivity();
+    /* The private/public switch. Changing it adds a line to the activity log. */
+    YLN.visibility.show(document.getElementById('visibility'), refreshActivity);
   }
 
   /* ---------- showing the list ---------- */
@@ -190,7 +193,7 @@
       el('div', { class: 'admin-row-actions' }, [
         el('a', { class: 'btn btn-secondary btn-small', href: editUrl }, 'Edit'),
         isLive
-          ? el('a', { class: 'btn btn-quiet btn-small', href: '../flow.html?flow=' + encodeURIComponent(guide.published_slug), target: '_blank', rel: 'noopener' }, 'View live')
+          ? el('a', { class: 'btn btn-quiet btn-small', href: '../flow.html?flow=' + encodeURIComponent(guide.published_slug), target: '_blank', rel: 'opener' }, 'View live') // "opener": the new tab keeps your sign-in
           : null,
         status.kind !== 'live' ? el('button', { type: 'button', class: 'btn btn-quiet btn-small', onclick: () => publish(guide) }, isLive ? 'Publish changes' : 'Publish') : null,
         isLive ? el('button', { type: 'button', class: 'btn btn-quiet btn-small', onclick: () => unpublish(guide) }, 'Unpublish') : null,

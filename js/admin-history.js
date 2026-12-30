@@ -28,6 +28,8 @@
     if (entry.action === 'published') return 'Published' + (version ? ' (' + version + ')' : '');
     if (entry.action === 'unpublished') return 'Unpublished';
     if (entry.action === 'deleted') return 'Guide deleted';
+    if (entry.action === 'site-private') return 'Site made private';
+    if (entry.action === 'site-public') return 'Site made public';
     return entry.action;
   }
 

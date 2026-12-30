@@ -51,11 +51,12 @@ every service it uses has a free plan.
   │ flow.html         │                     │ admin/editor.html  │
   └─────────┬─────────┘                     └─────────┬──────────┘
             │ reads published guides                  │ signs in, then saves
-            │ (no sign-in)                            │ and publishes guides
+            │ (no sign-in once the site is public)    │ and publishes guides
             ▼                                         ▼
   ┌──────────────────────────────────────────────────────────────┐
   │ Supabase (free plan): a Postgres database + sign-in          │
-  │   published_flows  – anyone can read                         │
+  │   published_flows  – anyone can read, once the site is public│
+  │   site_settings    – the private/public switch (section 6.7) │
   │   flows (drafts)   – admins only                             │
   │   admins           – who is allowed in                       │
   └──────────────────────────────────────────────────────────────┘
@@ -122,11 +123,14 @@ js/util.js              Small shared helpers (safe links, dates, downloads)
 js/flow-engine.js       The rules: step types, "which step is next?", checks
 js/flow-runner.js       Shows a guide to a visitor, one step at a time
 js/store.js             Loads published guides (demo mode or database)
+js/auth.js              Signing in, shared by the admin area and the private preview
+js/gate.js              Private preview: asks visitors to sign in while the site is private
 js/home.js              Runs index.html
 js/flow-page.js         Runs flow.html
-js/admin-store.js       Sign-in, save, publish, delete (demo mode or database)
+js/admin-store.js       Save, publish, delete, history (demo mode or database)
 js/admin-common.js      Shared admin pieces: sign-in check, pop-ups, messages
 js/admin-list.js        Runs admin/index.html
+js/admin-visibility.js  The "Who can see the site" box (the private/public switch)
 js/admin-editor.js      Runs admin/editor.html (toolbar, forms, undo, save)
 js/admin-history.js     The History panel: who changed what, preview, restore
 js/admin-ai.js          The AI assistant panel and the "Suggest wording" helper
@@ -137,6 +141,9 @@ js/vendor/supabase.js   Supabase's own library (not ours – do not edit)
 data/sample-flows.js    The sample small claims guide
 fonts/                  The two fonts, stored here so nothing loads from elsewhere
 supabase/schema.sql     Sets up the database tables, the history and the security rules
+supabase/security-check.sql
+                        A health check for the live database: paste it into Supabase
+                        and it reports PASS or FAIL for every rule (section 12)
 supabase/functions/ai-assistant/index.ts
                         The AI assistant. It runs inside Supabase, not in the
                         website, so the AI key stays secret (section 10)
@@ -317,8 +324,9 @@ should still be there.
 1. In the left menu click **Authentication**, then **Sign In / Providers**.
 2. Turn **off** "Allow new users to sign up" and save.
 
-(Even with this left on, a stranger who signed up could not see or change
-anything, because they would not be on the admin list. Turning it off is tidier.)
+This matters: while the site is private (section 6.7), anyone with an account
+can look at it. With sign-ups off, the only accounts are the ones you create.
+(Changing anything still needs the admin list, whatever this setting says.)
 
 ### 6.4 Create your own admin login
 
@@ -363,7 +371,60 @@ The publishable key is designed to be public, so it is fine in this file.
 2. Sign in with the email and password from step 6.4.
 3. The list is empty. Click **Add the sample guide**, open it, and click
    **Publish**.
-4. Open the home page. The guide should be listed.
+4. Click **View site** at the top. The guide should be listed, under a dark
+   "Private preview" bar. A new database starts **private**: nobody can see the
+   site without signing in until you decide it is ready (section 6.7).
+
+### 6.7 Keep the site private while you build it
+
+The box **Who can see the site**, at the top of the admin area, is one switch
+for the whole visitor-facing site.
+
+| | Private (how a new site starts) | Public |
+|---|---|---|
+| Someone who has not signed in | Sees a sign-in screen on every page. The database gives them no guides at all | Sees the site and every published guide |
+| Someone who has signed in | Sees the site exactly as the public will, under a "Private preview" bar | Sees the site as normal |
+
+**Looking at the private site.** In the admin area click **View site** (or
+**View live** next to a guide). It opens in a new tab, already signed in. If
+you open the site's address yourself in a fresh tab, sign in there with the
+same email and password. You stay signed in until you close the tab.
+
+**Letting someone else look.** Create an account for them in Supabase:
+**Authentication > Users > Add user > Create new user**, tick **Auto Confirm
+User**. Stop there and they can look at the site but cannot change anything.
+To let them build guides as well, also add them to the admin list (section 7).
+To take access away, delete the user under **Authentication > Users**.
+
+**Going public.** When the site is ready:
+
+1. In the admin area, check that every guide marked **Published** is one you
+   want the world to see. Unpublish any that are not ready.
+2. In **Who can see the site** click **Make the site public…**, tick the box
+   and confirm. It takes effect at once.
+3. Open the site in a private/incognito window to see it as a stranger does.
+
+**Make the site private…** switches back just as quickly. Nothing is deleted
+or unpublished either way, and every change of the switch is written to the
+activity log with who did it and when.
+
+**What private does and does not cover.**
+
+- The lock is in the database, not in the web pages. While the site is
+  private, the database refuses to give published guides to anyone who has not
+  signed in, even if they bypass the sign-in screen.
+- GitHub Pages on the free plan needs a public repository, so the **code** of
+  the site can still be read on GitHub by anyone who goes looking: the page
+  layout, the wording on the home and privacy pages, and the sample guide in
+  `data/sample-flows.js`. Your own guides are not in the code. They live only
+  in the database.
+- Search engines are asked not to list the site while it is private.
+
+**If your site was already live before this feature:** in Supabase open **SQL
+Editor > New query**, paste the whole of the new `supabase/schema.sql` and
+click **Run**. The site becomes private the moment it finishes. Then publish
+the new website files (section 5.3) so that the pages show the sign-in screen.
+In the short gap between the two, visitors see an empty list of guides.
 
 ---
 
@@ -406,7 +467,8 @@ select email, added_at from public.admins;
 
 Every time a guide is created, saved, published, unpublished or deleted, the
 database writes an entry with **who** did it (their sign-in email), **when**,
-and a **full copy of the guide as it was at that moment**.
+and a **full copy of the guide as it was at that moment**. It also writes an
+entry each time the whole site is made private or public (section 6.7).
 
 You can see it in two places:
 
@@ -621,10 +683,12 @@ drafts, so nothing goes live until you check and publish them.
 ## 12. Security: what protects the site
 
 - **The database decides who can do what, not the web pages.** The rules in
-  `supabase/schema.sql` ("Row Level Security") say: anyone can read published
-  guides; only people on the admin list can read drafts or change anything;
-  nobody can change the admin list from the website. Someone who bypassed the
-  admin pages completely would still be refused by the database.
+  `supabase/schema.sql` ("Row Level Security") say: published guides can be
+  read by anyone while the site is public, and only by people who have signed
+  in while it is private (section 6.7); only people on the admin list can read
+  drafts, change anything or flip the private/public switch; nobody can change
+  the admin list from the website. Someone who bypassed the web pages
+  completely would still be refused by the database.
 - **Only a public key is in the code.** No password or secret key is stored in
   this project.
 - **Visitor answers stay in the visitor's browser** and are forgotten when the
@@ -634,7 +698,11 @@ drafts, so nothing goes live until you check and publish them.
   Supabase.
 - **Guide text is always treated as text**, never as code, so a guide cannot
   inject a script into the page. Links are limited to web, email and phone links.
-- **Admin sign-in lasts only while the tab is open.**
+- **Signing in lasts only while the tab is open**, for admins and for people
+  previewing a private site.
+- **Ordinary visitors never load the sign-in code.** On a public site the
+  pages make one very small extra request to ask whether the site is private,
+  at the same time as they fetch the guides.
 - **Nothing is loaded from other websites**: the fonts and the Supabase library
   are stored in this folder.
 - **The history cannot be rewritten from the website.** The database writes
@@ -652,7 +720,8 @@ database behind PostgREST (the same software Supabase uses for its data API),
 with a stand-in for Supabase's sign-in service. Signing in, saving, publishing
 and unpublishing worked, and 18 attempts to read drafts, change guides or
 change the admin list without permission were all refused. It has **not** been
-run against a live Supabase project, so follow section 6.6 to check yours.
+run against a live Supabase project, so follow section 6.6 and run the
+security check below to check yours.
 
 The history and sources were tested the same way (who is recorded, version
 numbers, restoring, attempts to forge, edit or delete entries, and that
@@ -664,12 +733,36 @@ the passage checking and the error messages are tested; the quality of
 Gemini's own writing, and the connection to Google from your Supabase project,
 are not. Step D in section 10.3 is your check for that.
 
+The private preview was tested the same way: in a real browser, with the site
+private and then public, as a stranger, as a signed-in person who is not an
+admin, and as an admin (43 checks), including going straight to the database
+without the web pages. It has **not** been run against your live Supabase
+project. The security check below is how you confirm it there.
+
+### Check your live database
+
+`supabase/security-check.sql` compares what is really set up in your Supabase
+project with what `schema.sql` intends, and tries the things a stranger or a
+non-admin might try, with the site private and with it public.
+
+1. Supabase dashboard > **SQL Editor** > **New query**.
+2. Paste the whole of `supabase/security-check.sql` and click **Run**.
+3. Read the table. The first line is the summary. **PASS** is as intended,
+   **FAIL** needs attention, and the **INFO** lines at the bottom are for you
+   to read: whether the site is private or public right now, who is an admin,
+   and which other accounts can sign in.
+
+It creates nothing and changes nothing: every attempt is undone, whether it
+was refused or not. Run it after every change to `schema.sql`. If anything
+says FAIL, run the whole of `schema.sql` again and then the check again.
+
 Sensible extra steps for you:
 
 - Use a long, unique password for each admin and for your Supabase and GitHub
   accounts, and turn on two-step sign-in for Supabase and GitHub.
 - Re-read `privacy.html` and add who runs the site and how to contact you.
-- Remove admins as soon as they no longer need access.
+- Remove admins as soon as they no longer need access, and delete preview
+  accounts once the site is public.
 
 ---
 
@@ -711,6 +804,9 @@ sending email needs a secret key.
 | Yellow "Demo mode" banner on the live site | `js/config.js` is empty or the change has not been published yet (section 5.3). |
 | "That email and password were not recognised" | Check the user exists under Authentication > Users and was created with Auto Confirm User ticked. |
 | "This account is not an admin" | Run the `insert into public.admins …` line from section 6.4 for that email. |
+| The site shows "Sign in to preview" | The site is private (section 6.7). Sign in, or make it public from the admin area. |
+| The home page says "No guides yet" but guides are published | The database is private but the new website files are not live yet. Publish them (section 5.3) and reload with **Ctrl+F5**. |
+| "Who can see the site" says to run the new `schema.sql` | Do that (last paragraph of section 6.7), then reload the admin page. |
 | "The guides could not be loaded" on the home page | Check the address and key in `js/config.js`. Then open the Supabase dashboard: if the project says **Paused**, click **Restore**. |
 | "You do not have permission to do that" | Sign out and in again. If it persists, re-run `supabase/schema.sql` (it is safe to run again). |
 | "The activity log could not be loaded", or saving fails after an update | Run the new `supabase/schema.sql` once (section 8). |

@@ -22,7 +22,9 @@
       <div class="wrap">
         <a class="site-name" href="index.html">Your Legal Navigator <span class="admin-tag">Admin</span></a>
         <nav class="site-nav admin-nav" aria-label="Admin">
-          <a href="../index.html" target="_blank" rel="noopener">View site</a>
+          <!-- rel="opener" lets the new tab keep your sign-in, so you can
+               see the site while it is private (it is our own page). -->
+          <a href="../index.html" target="_blank" rel="opener">View site</a>
           <span id="admin-user" class="admin-user"></span>
           <button type="button" id="sign-out" class="btn btn-secondary btn-small" hidden>Sign out</button>
         </nav>
@@ -67,6 +69,10 @@
         </div>
         <input type="file" id="import-file" accept=".json,application/json" hidden />
 
+        <!-- WHO CAN SEE THE SITE: the private/public switch
+             (admin-visibility.js fills this in; not shown in demo mode) -->
+        <section id="visibility" class="visibility-box" aria-live="polite" hidden></section>
+
         <!-- admin-list.js fills this in -->
         <div id="guide-rows" aria-live="polite">
           <div class="skeleton"></div>
@@ -84,9 +90,11 @@
     <script defer src="../js/util.js"></script>
     <script defer src="../js/flow-engine.js"></script>
     <script defer src="../js/store.js"></script>
+    <script defer src="../js/auth.js"></script>
     <script defer src="../js/admin-store.js"></script>
     <script defer src="../js/admin-common.js"></script>
     <script defer src="../js/admin-history.js"></script>
+    <script defer src="../js/admin-visibility.js"></script>
     <script defer src="../js/admin-list.js"></script>
   </body>
 </html>

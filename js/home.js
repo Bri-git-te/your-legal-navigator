@@ -7,8 +7,9 @@
   const { el, clear } = YLN.util;
   const container = document.getElementById('guide-list');
 
-  YLN.store
-    .listPublished()
+  /* gate.js says when to start (see that file: the private preview). */
+  YLN.gate.ready
+    .then(() => YLN.store.listPublished())
     .then((guides) => {
       clear(container);
 

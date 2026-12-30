@@ -3,8 +3,9 @@
                       signing in, and creating / saving / publishing /
                       deleting guides.
 
-   It also reads the HISTORY (who created, saved and published what) and
-   talks to the AI assistant.
+   It also reads the HISTORY (who created, saved and published what),
+   flips the private/public switch for the whole site, and talks to the
+   AI assistant. Signing in itself is in js/auth.js.
 
    Like store.js, it works in two modes:
      'demo'      no sign-in; changes are saved only in this browser
@@ -20,23 +21,12 @@
 
   const YLN = (window.YLN = window.YLN || {});
   const store = YLN.store;
+  const auth = YLN.auth;
   const demo = store.mode === 'demo';
-  let client = null; // the Supabase connection (created the first time it is needed)
 
+  /* The Supabase connection, signed in as whoever is using this tab. */
   function db() {
-    if (!client) {
-      client = window.supabase.createClient(store.supabaseUrl, store.supabaseKey, {
-        auth: {
-          /* Keep the sign-in only for this browser tab. Closing the tab signs
-             the admin out, which is safer on shared computers. */
-          storage: window.sessionStorage,
-          persistSession: true,
-          autoRefreshToken: true,
-          detectSessionInUrl: false,
-        },
-      });
-    }
-    return client;
+    return auth.client();
   }
 
   /* Turn a database error into a message a person can act on. */
@@ -68,41 +58,35 @@
   /* Who is signed in?  -> { email }  or null */
   async function getSession() {
     if (demo) return { email: 'Demo mode' };
-    const { data } = await db().auth.getSession();
-    return data && data.session ? { email: data.session.user.email } : null;
+    const session = await auth.getSession();
+    return session ? { email: session.email } : null;
   }
 
   async function signIn(email, password) {
     if (demo) return;
-    const { error } = await db().auth.signInWithPassword({ email: email, password: password });
-    if (error) {
-      /* Deliberately vague, so the page never reveals which emails exist. */
-      if (error.status === 400 || /invalid/i.test(error.message)) throw new Error('That email and password were not recognised.');
-      if (error.status === 429) throw new Error('Too many attempts. Please wait a few minutes and try again.');
-      throw friendly(error);
-    }
+    await auth.signIn(email, password);
   }
 
   async function signOut() {
     if (demo) return;
-    await db().auth.signOut();
+    await auth.signOut();
   }
 
   /* Is the signed-in person on the admin list? (They can only see their own
      row in the "admins" table, so a row coming back means "yes".) */
   async function isAdmin() {
     if (demo) return true;
-    const { data } = await db().auth.getSession();
-    if (!data || !data.session) return false;
-    const rows = await run(db().from('admins').select('user_id').eq('user_id', data.session.user.id));
+    const session = await auth.getSession();
+    if (!session) return false;
+    const rows = await run(db().from('admins').select('user_id').eq('user_id', session.id));
     return rows.length > 0;
   }
 
   /* The signed-in person's access token, for calls that need it. */
   async function accessToken() {
-    const { data } = await db().auth.getSession();
-    if (!data || !data.session) throw new Error('You are signed out. Please sign in again.');
-    return data.session.access_token;
+    const session = await auth.getSession();
+    if (!session) throw new Error('You are signed out. Please sign in again.');
+    return session.token;
   }
 
   /* ---------- history in demo mode ----------
@@ -358,6 +342,31 @@
     return run(db().from('flow_history').select(HISTORY_COLUMNS).order('id', { ascending: false }).limit(1000));
   }
 
+  /* ---------- private or public? (the switch for the whole site) ----------
+     Not available in demo mode: there is no database to lock. */
+
+  const SITE_ACTIONS = ['site-private', 'site-public'];
+
+  /* -> { isPrivate, changed }   changed = who flipped the switch last and
+        when ({ actor_email, happened_at }), or null if it never has been.
+     -> null if the database has no switch yet (older supabase/schema.sql). */
+  async function getVisibility() {
+    const { data, error } = await db().from('site_settings').select('is_private').limit(1);
+    if (error) {
+      if (error.code === 'PGRST205' || error.code === '42P01') return null; // the table is not there
+      throw friendly(error);
+    }
+    const changes = await run(db().from('flow_history').select('actor_email, happened_at').in('action', SITE_ACTIONS).order('id', { ascending: false }).limit(1));
+    return { isPrivate: !data.length || data[0].is_private !== false, changed: changes[0] || null };
+  }
+
+  /* Make the whole site private (true) or public (false). The database
+     only accepts this from an admin, and writes it to the history itself. */
+  async function setVisibility(isPrivate) {
+    const rows = await run(db().from('site_settings').update({ is_private: !!isPrivate }).eq('id', true).select('is_private'));
+    if (!rows.length) throw new Error('You do not have permission to do that. Try signing out and in again.');
+  }
+
   /* ---------- AI assistant ----------
      The website never talks to the AI company directly, and never holds the
      AI key. It asks a small program inside your Supabase project (an "Edge
@@ -407,6 +416,8 @@
     getHistoryEntry: getHistoryEntry,
     getVersion: getVersion,
     listActivity: listActivity,
+    getVisibility: getVisibility,
+    setVisibility: setVisibility,
     askAssistant: askAssistant,
   };
 })();

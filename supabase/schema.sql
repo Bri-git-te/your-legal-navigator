@@ -13,16 +13,22 @@
 --   admins            who is allowed to manage guides
 --   flows             every guide being worked on (drafts) – admins only
 --   published_flows   copies that visitors can see        – everyone can read
+--                     once the site is public (see site_settings)
+--   site_settings     one switch: is the whole site PRIVATE (only people who
+--                     sign in can see it) or PUBLIC? It starts as PRIVATE.
 --   flow_history      who created, saved, published, unpublished or deleted
---                     each guide, and when – admins can read it, and NOBODY
---                     can change or delete it through the website
+--                     each guide, and who made the site private or public,
+--                     and when – admins can read it, and NOBODY can change
+--                     or delete it through the website
 --
 -- HOW THE SECURITY WORKS ("Row Level Security", RLS)
 --   The website talks to this database directly from the visitor's browser,
 --   using a PUBLIC key. So the database itself must decide who may do what.
 --   Each "policy" below is one rule. Anything not allowed by a policy is
 --   refused. In short:
---     visitors (not signed in)  can only READ published_flows
+--     visitors (not signed in)  can only READ published_flows, and only
+--                               while the site is switched to PUBLIC
+--     anyone who is signed in   can READ published_flows (the private preview)
 --     signed-in admins          can read and change flows and published_flows
 --     nobody (via the website)  can change the admins list – that is done
 --                               only here, in the SQL Editor (see the end)
@@ -163,7 +169,7 @@ create policy "Admins can delete drafts"
 -- section 4, together with the rest of the history.)
 
 
--- 3. PUBLISHED GUIDES (everyone can read) ------------------------------------
+-- 3. PUBLISHED GUIDES (what visitors see) -----------------------------------
 
 create table if not exists public.published_flows (
   flow_id      uuid primary key references public.flows (id) on delete cascade,
@@ -176,11 +182,21 @@ create table if not exists public.published_flows (
 
 alter table public.published_flows enable row level security;
 
-drop policy if exists "Anyone can read published guides" on public.published_flows;
-create policy "Anyone can read published guides"
+-- Who can READ published guides?
+--   - Anyone who has signed in: always. (This is the private preview.)
+--   - Visitors who have NOT signed in: only while the site is switched to
+--     PUBLIC. While it is private the database hands them nothing at all,
+--     whatever the web pages do. The switch itself is set up in section 3b.
+drop policy if exists "Anyone can read published guides" on public.published_flows;   -- the older, always-public rule
+
+drop policy if exists "Signed-in people can read published guides" on public.published_flows;
+create policy "Signed-in people can read published guides"
   on public.published_flows for select
-  to anon, authenticated
+  to authenticated
   using (true);
+
+-- (The second rule, for visitors who are not signed in, is created in
+--  section 3b, straight after the switch it depends on.)
 
 drop policy if exists "Admins can publish" on public.published_flows;
 create policy "Admins can publish"
@@ -269,8 +285,10 @@ as $$
 declare
   draft public.flows%rowtype;
 begin
-  select * into draft from public.flows where id = p_flow_id;
-  if not found then
+  -- (Stored with ":=" on purpose. The more usual way of writing this makes
+  --  the Supabase editor wrongly warn that the file "creates a table".)
+  draft := (select f from public.flows f where f.id = p_flow_id);
+  if draft.id is null then
     raise exception 'Guide not found, or you do not have permission to publish it.'
       using errcode = '42501';
   end if;
@@ -293,6 +311,57 @@ $$;
 
 revoke all on function public.publish_flow(uuid, boolean, text) from public, anon;
 grant execute on function public.publish_flow(uuid, boolean, text) to authenticated;
+
+
+-- 3b. PRIVATE OR PUBLIC? (the switch for the whole site) ----------------------
+-- One row, one switch. While "is_private" is true, only people who sign in
+-- can see the site. Admins change it with the button at the top of the admin
+-- area ("Who can see the site").
+--
+-- A NEW DATABASE STARTS PRIVATE, so nothing is shown to the public until an
+-- admin decides it is ready.
+
+create table if not exists public.site_settings (
+  id         boolean primary key default true,   -- always "true": see the check below
+  is_private boolean not null default true,
+
+  constraint site_settings_one_row check (id)    -- so there can only ever be ONE row
+);
+
+-- Create the one row if it is not there yet. Running this file again later
+-- does NOT change the switch back.
+insert into public.site_settings (id) values (true) on conflict (id) do nothing;
+
+alter table public.site_settings enable row level security;
+
+-- Everyone may SEE whether the site is private (the web pages need to know
+-- whether to show the sign-in screen). It reveals nothing else.
+drop policy if exists "Anyone can see whether the site is private" on public.site_settings;
+create policy "Anyone can see whether the site is private"
+  on public.site_settings for select
+  to anon, authenticated
+  using (true);
+
+-- Only admins may flip the switch. There are deliberately no rules that
+-- allow adding or deleting the row.
+drop policy if exists "Admins can make the site private or public" on public.site_settings;
+create policy "Admins can make the site private or public"
+  on public.site_settings for update
+  to authenticated
+  using ((select private.is_admin()))
+  with check ((select private.is_admin()));
+
+-- (Who flipped the switch, and when, is written to the history: section 4.
+--  This table deliberately holds no names, because everyone can read it.)
+
+-- The rule for visitors who have NOT signed in: they can read published
+-- guides only while the switch says "public". If the row were ever missing,
+-- this rule finds no "public" row and so stays closed (the safe direction).
+drop policy if exists "Visitors can read published guides while the site is public" on public.published_flows;
+create policy "Visitors can read published guides while the site is public"
+  on public.published_flows for select
+  to anon
+  using (exists (select 1 from public.site_settings s where not s.is_private));
 
 
 -- 4. HISTORY (who did what, and when) ----------------------------------------
@@ -319,8 +388,16 @@ create table if not exists public.flow_history (
   sources_confirmed boolean,                          -- publishing only: the sign-off
 
   constraint flow_history_action check
-    (action in ('baseline', 'created', 'saved', 'published', 'unpublished', 'deleted'))
+    (action in ('baseline', 'created', 'saved', 'published', 'unpublished', 'deleted',
+                'site-private', 'site-public'))
 );
+
+-- Two kinds of entry were added later: the whole site being made private or
+-- public. This brings an older database up to date (safe to run again).
+alter table public.flow_history drop constraint if exists flow_history_action;
+alter table public.flow_history add  constraint flow_history_action check
+  (action in ('baseline', 'created', 'saved', 'published', 'unpublished', 'deleted',
+              'site-private', 'site-public'));
 
 create index if not exists flow_history_by_guide on public.flow_history (flow_id, id desc);
 
@@ -391,8 +468,8 @@ begin
         is distinct from (old.slug, old.title, old.summary, old.definition) then
     -- One at a time per guide, so two people saving at once get versions 4 and 5, not 4 and 4.
     perform pg_advisory_xact_lock(hashtextextended(new.id::text, 0));
-    select coalesce(max(version), 0) + 1 into next_version
-      from public.flow_history where flow_id = new.id;
+    next_version := (select coalesce(max(version), 0) + 1
+                       from public.flow_history where flow_id = new.id);
 
     insert into public.flow_history
       (flow_id, action, version, slug, title, summary, definition, actor_id, actor_email, note, ai_assisted)
@@ -464,12 +541,12 @@ begin
   end if;
 
   -- Which saved version is this? (Only if it really is the current draft.)
-  select (select max(h.version) from public.flow_history h where h.flow_id = f.id)
-    into draft_version
-    from public.flows f
-   where f.id = new.flow_id
-     and (f.slug, f.title, f.summary) = (new.slug, new.title, new.summary)
-     and private.public_definition(f.definition) = new.definition;
+  draft_version := (
+    select (select max(h.version) from public.flow_history h where h.flow_id = f.id)
+      from public.flows f
+     where f.id = new.flow_id
+       and (f.slug, f.title, f.summary) = (new.slug, new.title, new.summary)
+       and private.public_definition(f.definition) = new.definition);
 
   insert into public.flow_history
     (flow_id, action, version, slug, title, summary, definition, actor_id, actor_email, note, sources_confirmed)
@@ -487,6 +564,35 @@ drop trigger if exists log_published on public.published_flows;
 create trigger log_published
   after insert or update or delete on public.published_flows
   for each row execute function private.log_published();
+
+
+-- When the whole site is made private or public (section 3b): add a line
+-- saying who did it. It is not about one guide, so it is filed under a fixed
+-- "all zeros" id and the title "The whole site".
+create or replace function private.log_site_visibility()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.is_private is distinct from old.is_private then
+    insert into public.flow_history (flow_id, action, title, actor_id, actor_email)
+    values ('00000000-0000-0000-0000-000000000000',
+            case when new.is_private then 'site-private' else 'site-public' end,
+            'The whole site',
+            (select auth.uid()), private.current_actor());
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function private.log_site_visibility() from public;
+
+drop trigger if exists log_site_visibility on public.site_settings;
+create trigger log_site_visibility
+  after update on public.site_settings
+  for each row execute function private.log_site_visibility();
 
 
 -- Guides that already existed before the history was switched on get one
@@ -518,7 +624,7 @@ alter table public.published_flows enable trigger log_published;
 -- decide which TABLES each kind of visitor can touch at all. We give the
 -- minimum needed.
 
-revoke all on public.admins, public.flows, public.published_flows, public.flow_history from anon, authenticated;
+revoke all on public.admins, public.flows, public.published_flows, public.flow_history, public.site_settings from anon, authenticated;
 revoke all on sequence public.flow_history_id_seq from anon, authenticated;
 
 grant select                         on public.published_flows to anon;
@@ -526,6 +632,8 @@ grant select                         on public.admins          to authenticated;
 grant select, insert, update, delete on public.flows           to authenticated;
 grant select, insert, update, delete on public.published_flows to authenticated;
 grant select                         on public.flow_history    to authenticated;   -- read only
+grant select                         on public.site_settings   to anon, authenticated;
+grant update (is_private)            on public.site_settings   to authenticated;   -- the switch only (admins, by the rule in 3b)
 
 
 -- ============================================================================

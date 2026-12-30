@@ -118,33 +118,9 @@
   background: var(--color-error);
 }
 
-/* 2. SIGN-IN FORM ----------------------------------------------------------- */
-.login-card {
-  max-width: 26rem;
-  margin: var(--space-10) auto;
-  padding: var(--space-8);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-}
-
-.login-card h1 {
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-}
-
-.login-card form {
-  margin-top: var(--space-5);
-}
-
-.login-card .notice {
-  margin-bottom: var(--space-5);
-}
-
-.login-actions {
-  margin-top: var(--space-6);
-}
+/* 2. SIGN-IN FORM -----------------------------------------------------------
+   The sign-in card is also used by the private preview on visitor pages,
+   so its rules live in site.css (look for "SIGN-IN CARD"). */
 
 /* 3. LIST OF GUIDES --------------------------------------------------------- */
 .admin-title-row {
@@ -1773,4 +1749,34 @@
 .ai-compare-new {
   background: var(--color-success-soft);
   color: var(--color-text);
+}
+
+/* WHO CAN SEE THE SITE (the private/public switch on the list of guides) ---- */
+.visibility-box {
+  margin-bottom: var(--space-8);
+  padding: var(--space-5) var(--space-6);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.visibility-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.visibility-box h2 {
+  font-family: var(--font-display);
+  font-size: var(--text-base);
+}
+
+.visibility-box p {
+  margin-top: var(--space-2);
+  max-width: 44rem;
+}
+
+.visibility-box .btn {
+  margin-top: var(--space-4);
 }

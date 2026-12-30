@@ -29,8 +29,9 @@
     return;
   }
 
-  YLN.store
-    .getPublished(slug)
+  /* gate.js says when to start (see that file: the private preview). */
+  YLN.gate.ready
+    .then(() => YLN.store.getPublished(slug))
     .then((guide) => {
       if (!guide) {
         showMessage('Guide not found', 'This guide may have been moved or removed.');
