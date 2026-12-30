@@ -451,7 +451,7 @@
         'data-step-id': step.id,
         'aria-pressed': selected ? 'true' : 'false',
         'aria-label':
-          'Step ' + (index + 1) + ', ' + typeLabel + (isStart ? ', first step' : '') + ': ' + (step.title || 'Untitled') + (mine.length ? '. ' + (hasError ? 'Has a problem to fix.' : 'Has something to check.') : ''),
+          'Step ' + (index + 1) + ', ' + typeLabel + (isStart ? ', first step' : '') + ': ' + (step.title || 'Untitled') + (mine.length ? '. ' + (hasError ? 'Has a problem to fix.' : 'Has something to check.') : '') + ((step.sources || []).length ? '' : step.noSource ? '' : '. No source yet.'),
       });
       group.appendChild(svgEl('rect', { class: 'canvas-node-box', width: NODE_WIDTH, height: height, rx: '10' }));
 
@@ -488,6 +488,18 @@
         dot.appendChild(svgEl('circle', { class: 'canvas-port-dot', r: '6.5' }));
         group.appendChild(dot);
       });
+
+      /* A small tab on the top edge: how many sources back this step (admins only). */
+      const sourceCount = (step.sources || []).length;
+      if (sourceCount || !step.noSource) {
+        const label = sourceCount ? sourceCount + (sourceCount === 1 ? ' source' : ' sources') : 'No source';
+        const width = sourceCount ? 62 : 58;
+        const chip = svgEl('g', { class: 'canvas-sources' + (sourceCount ? '' : ' canvas-sources-none'), transform: 'translate(' + (NODE_WIDTH - 36 - width) + ' -9)' });
+        chip.appendChild(svgEl('title', {}, sourceCount ? 'Sources recorded for this step. Select the box to see them.' : 'No source recorded for this step yet. Select the box to add one.'));
+        chip.appendChild(svgEl('rect', { width: width, height: '17', rx: '8.5' }));
+        chip.appendChild(svgEl('text', { x: width / 2, y: '12', 'text-anchor': 'middle' }, label));
+        group.appendChild(chip);
+      }
 
       /* A warning badge if the checks found something in this step. */
       if (mine.length) {

@@ -27,7 +27,7 @@
 (function () {
   'use strict';
 
-  const { el, clear, slugify, debounce, queryParam, formatDateTime } = YLN.util;
+  const { el, clear, slugify, debounce, queryParam, formatDateTime, safeUrl, externalLink } = YLN.util;
   const { confirm, toast } = YLN.admin;
   const adminStore = YLN.adminStore;
   const engine = YLN.engine;
@@ -35,7 +35,8 @@
   const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
   let guide = null; // { id, slug, title, summary, definition: { start, steps } }
-  let selected = 'details'; // 'details', 'map', 'checks', the id of a step, or '' (nothing: canvas only)
+  let selected = 'details'; // 'details', 'map', 'checks', 'history', 'ai', the id of a step, or '' (nothing: canvas only)
+  const PANELS = ['details', 'checks', 'history', 'ai']; // the panels that are not a step
   let view = 'canvas'; // 'canvas' or 'list' (phones always get the list)
   let canvas = null; // the canvas, created the first time it is shown
   let unsaved = false; // are there changes that have not been saved?
@@ -43,6 +44,8 @@
   let publishedAt = null; // when the guide was last published (null = never)
   let savedAt = null;
   let problems = []; // result of the automatic checks
+  let aiTouched = false; // has AI-written text been accepted since the last save? (goes into the history)
+  let saveNote = ''; // a note for the history, sent with the next save (for example "Restored version 3")
 
   const app = document.getElementById('app');
   const main = document.getElementById('editor-main');
@@ -225,7 +228,12 @@
     }
 
     try {
-      const saved = await adminStore.saveFlow({ id: guide.id || undefined, slug: guide.slug, title: guide.title, summary: guide.summary, definition: flow() });
+      const saved = await adminStore.saveFlow(
+        { id: guide.id || undefined, slug: guide.slug, title: guide.title, summary: guide.summary, definition: flow() },
+        { note: saveNote, aiAssisted: aiTouched } // recorded in the history
+      );
+      aiTouched = false;
+      saveNote = '';
       if (!guide.id) {
         guide.id = saved.id;
         /* Put the new guide's id in the address bar, so a reload reopens it. */
@@ -236,6 +244,7 @@
       autoSlug = false;
       renderStatus();
       toast('Draft saved.');
+      if (selected === 'history') renderMain(); // show the new entry
       return true;
     } catch (error) {
       toast(error.message, 'error');
@@ -252,18 +261,27 @@
       return;
     }
 
+    /* The sign-off: the person publishing confirms they have checked the
+       guide against its sources. Their answer is recorded in the history. */
+    const noteBox = el('input', { class: 'input', type: 'text', id: 'publish-note', maxlength: '300', autocomplete: 'off' });
     const ok = await confirm({
       title: 'Publish this guide?',
       message: 'Your changes will be saved, and visitors will see this version straight away.',
       confirmLabel: 'Save and publish',
+      content: [
+        YLN.admin.sourceNotice(flow()),
+        el('div', { class: 'field' }, [el('label', { for: 'publish-note', text: 'Note for the history (optional)' }), noteBox]),
+      ],
+      mustTick: YLN.admin.SIGN_OFF,
     });
     if (!ok) return;
     if (!(await save())) return;
 
     try {
-      await adminStore.publishFlow(guide.id);
+      await adminStore.publishFlow(guide.id, { sourcesConfirmed: true, note: noteBox.value.trim() });
       await loadPublishedState();
       renderStatus();
+      if (selected === 'history') renderMain();
       toast('Published. Visitors can now see this version.');
     } catch (error) {
       toast(error.message, 'error');
@@ -272,11 +290,51 @@
 
   /* Run the guide in a pop-up, exactly as a visitor would see it. */
   function openPreview() {
+    showPreview(flow(), guide.title, 'Preview', 'This is how visitors will see the guide. Nothing you enter here is saved.');
+  }
+
+  /* Also used by the History panel, to look at an older version. */
+  function showPreview(definition, title, heading, explanation) {
     const dialog = document.getElementById('preview-dialog');
     const root = document.getElementById('preview-root');
+    document.getElementById('preview-title').textContent = heading;
+    document.getElementById('preview-text').textContent = explanation;
     clear(root);
-    YLN.runner.mount(root, flow(), { title: guide.title || 'Untitled guide', preview: true });
+    YLN.runner.mount(root, engine.cleanFlow(definition), { title: title || 'Untitled guide', preview: true });
     dialog.showModal();
+  }
+
+  /* Put an older version (from the History panel) back into the editor.
+     It arrives as an unsaved change: nothing is overwritten until Save is
+     pressed, the history then gains a new version, and Undo takes it back. */
+  async function restoreVersion(copy, label) {
+    const now = { title: guide.title, slug: guide.slug, summary: guide.summary, definition: flow() };
+    const then = { title: copy.title, slug: copy.slug, summary: copy.summary || '', definition: copy.definition };
+    const changes = engine.diffFlows(now, then);
+    if (!changes.length) return toast('That version is the same as what is in the editor now.');
+
+    const shown = changes.slice(0, 8).map((change) => el('li', { text: change.text }));
+    if (changes.length > 8) shown.push(el('li', { text: '… and ' + (changes.length - 8) + ' more.' }));
+    const ok = await confirm({
+      title: 'Restore ' + label + '?',
+      message: 'This puts that version into the editor. Nothing is lost: it only becomes the new version when you press Save draft, the versions in between stay in the history, and Undo takes it back.',
+      confirmLabel: 'Restore',
+      content: [el('p', { class: 'field-hint', text: 'What will change in the editor:' }), el('ul', { class: 'history-change-list' }, shown)],
+    });
+    if (!ok) return;
+
+    if (historyPending) recordNow();
+    guide.title = then.title;
+    guide.summary = then.summary;
+    /* The web address is left alone if this guide is new and has none yet. */
+    if (then.slug) guide.slug = then.slug;
+    guide.definition = engine.cleanFlow(then.definition);
+    saveNote = 'Restored ' + label + '.';
+    changed();
+    runChecks();
+    recordNow();
+    renderAll();
+    toast('Restored into the editor. Press Save draft to keep it.');
   }
 
   /* ======================================================================
@@ -372,7 +430,9 @@
     bar.details = smallButton('Guide details', 'Title, web address and description', () => select(selected === 'details' ? '' : 'details'));
     bar.checksBadge = el('span', { class: 'badge' });
     bar.checks = el('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => select(selected === 'checks' ? '' : 'checks') }, ['Checks', bar.checksBadge]);
-    bar.canvasOnly = el('div', { class: 'view-group view-group-end' }, [bar.tidy, bar.details, bar.checks]);
+    bar.history = smallButton('History', 'Who changed what, and earlier versions', () => select(selected === 'history' ? '' : 'history'));
+    bar.ai = smallButton('AI assistant', 'Draft, improve or review this guide with the AI assistant', () => select(selected === 'ai' ? '' : 'ai'));
+    bar.canvasOnly = el('div', { class: 'view-group view-group-end' }, [bar.tidy, bar.details, bar.checks, bar.history, bar.ai]);
 
     [bar.viewSwitch, bar.add, el('div', { class: 'view-group' }, [bar.undo, bar.redo]), bar.canvasOnly].forEach((part) => viewBar.appendChild(part));
   }
@@ -389,6 +449,8 @@
     bar.redo.disabled = historyPending || historyIndex >= history.length - 1;
     bar.details.setAttribute('aria-pressed', selected === 'details' ? 'true' : 'false');
     bar.checks.setAttribute('aria-pressed', selected === 'checks' ? 'true' : 'false');
+    bar.history.setAttribute('aria-pressed', selected === 'history' ? 'true' : 'false');
+    bar.ai.setAttribute('aria-pressed', selected === 'ai' ? 'true' : 'false');
 
     const errorCount = problems.filter((problem) => problem.level === 'error').length;
     const warningCount = problems.length - errorCount;
@@ -536,7 +598,7 @@
     const showCanvas = canvasShown();
     /* If the selected step has gone (for example after Undo), fall back:
        the list view always shows a form, the canvas can show none. */
-    const known = selected === 'details' || selected === 'checks' || (selected === 'map' && !showCanvas) || engine.findStep(flow(), selected);
+    const known = PANELS.includes(selected) || (selected === 'map' && !showCanvas) || engine.findStep(flow(), selected);
     if (!known) selected = showCanvas ? '' : 'details';
     app.classList.toggle('editor-app-canvas', showCanvas);
     layout.classList.toggle('editor-layout-canvas', showCanvas);
@@ -598,6 +660,9 @@
         !problems.length ? el('span', { class: 'badge badge-live', text: 'All good' }) : null,
       ])
     );
+
+    side.appendChild(sideButton('history', el('span', { class: 'side-title', text: 'History' })));
+    side.appendChild(sideButton('ai', el('span', { class: 'side-title', text: 'AI assistant' })));
 
     /* Then every step, in order */
     side.appendChild(
@@ -682,7 +747,7 @@
     clear(main);
     const showCanvas = canvasShown();
     const step = engine.findStep(flow(), selected);
-    if (showCanvas && !step && selected !== 'details' && selected !== 'checks') selected = '';
+    if (showCanvas && !step && !PANELS.includes(selected)) selected = '';
 
     const open = !showCanvas || selected !== '';
     main.hidden = !open;
@@ -708,6 +773,8 @@
 
     if (selected === 'map') renderMap();
     else if (selected === 'checks') renderChecks();
+    else if (selected === 'history') YLN.history.render(main, historyContext());
+    else if (selected === 'ai') YLN.assistant.renderPanel(main, assistantContext());
     else if (step) renderStep(step);
     else {
       selected = 'details';
@@ -813,7 +880,6 @@
 
     if (!problems.length) {
       main.appendChild(el('p', { class: 'notice notice-success checks-ok', text: 'No problems found. Use Preview to try the guide before you publish.' }));
-      return;
     }
 
     const group = (level, title) => {
@@ -838,6 +904,116 @@
     };
     group('error', 'Fix before publishing');
     group('warning', 'Worth checking');
+    renderSourceChecks();
+  }
+
+  /* The lower half of Checks: how well the guide is backed by sources.
+     These never block publishing. The person publishing signs them off. */
+  function renderSourceChecks() {
+    const summary = engine.sourceSummary(flow());
+    main.appendChild(el('h3', { class: 'checks-title', text: 'Sources' }));
+    main.appendChild(
+      el('p', { class: 'field-hint', text: 'Where the information in each step comes from. Only admins see sources: they are never shown to visitors. These points do not stop you publishing, but you are asked to confirm the sources when you publish.' })
+    );
+    if (!summary.missing.length && !summary.unchecked.length && !summary.unmatched.length) {
+      main.appendChild(el('p', { class: 'notice notice-success', text: 'Every step has a source (or is marked as not needing one), and every source is ticked as checked.' }));
+      return;
+    }
+    const list = (title, items) => {
+      if (!items.length) return;
+      main.appendChild(el('p', { class: 'checks-subtitle', text: title + ' (' + items.length + ')' }));
+      main.appendChild(
+        el(
+          'ul',
+          { class: 'checks-list checks-sources' },
+          items.map((item) =>
+            el(
+              'li',
+              {},
+              el('button', { type: 'button', class: 'check-item', onclick: () => select(item.step.id) }, [
+                el('span', { class: 'check-where', text: stepName(item.step) }),
+                item.source ? el('span', { text: item.source.title || item.source.url || 'Untitled source' }) : null,
+              ])
+            )
+          )
+        )
+      );
+    };
+    list('Steps with no source yet', summary.missing.map((step) => ({ step: step })));
+    list('Sources added by the AI where the passage was not found on the page', summary.unmatched);
+    list('Sources nobody has ticked as checked', summary.unchecked);
+  }
+
+  /* ---- What the History and AI panels need from the editor ---- */
+
+  function historyContext() {
+    return {
+      flowId: guide.id,
+      hasStep: (id) => !!engine.findStep(flow(), id),
+      openStep: (id) => select(id),
+      preview: (copy, label) => showPreview(copy.definition, copy.title, 'Preview of an earlier version', label + '. Nothing you enter here is saved.'),
+      restore: restoreVersion,
+    };
+  }
+
+  function assistantContext() {
+    return {
+      guide: () => guide,
+      ui: { textField: textField, selectField: selectField, listEditor: listEditor },
+      changed: changed,
+      refresh: () => {
+        /* Redraw only if an assistant screen is showing, and never while typing in it. */
+        if (selected === 'ai' || engine.findStep(flow(), selected)) renderMain();
+      },
+      hasStep: (id) => !!engine.findStep(flow(), id),
+      openStep: (id) => select(id),
+      stepName: (id) => stepName(engine.findStep(flow(), id)),
+      applyDraft: applyDraft,
+      applySuggestion: applySuggestion,
+    };
+  }
+
+  /* Put a full draft written by the AI assistant on the canvas. */
+  function applyDraft(draft) {
+    if (historyPending) recordNow();
+    const briefing = flow().briefing; // keep the briefing the draft was made from
+    const definition = engine.cleanFlow(draft.definition);
+    if (!definition.steps.length) return toast('The assistant did not produce any usable steps. Please try again.', 'error');
+    if (!engine.findStep(definition, definition.start)) definition.start = definition.steps[0].id;
+    definition.briefing = briefing;
+    guide.definition = definition;
+    if (!guide.title.trim() && draft.title) {
+      guide.title = draft.title;
+      if (autoSlug) guide.slug = slugify(guide.title);
+    }
+    if (!guide.summary.trim() && draft.summary) guide.summary = draft.summary;
+    aiTouched = true;
+    selected = canvasShown() ? 'checks' : 'ai';
+    changed();
+    runChecks();
+    recordNow();
+    renderAll();
+    if (canvasShown()) canvas.fit();
+    toast('Draft written. Check every step against its sources. Undo brings back what was there.');
+  }
+
+  /* Accept the wording the AI assistant suggested for one step. */
+  function applySuggestion(step, suggestion) {
+    if (historyPending) recordNow();
+    ['title', 'body', 'hint', 'template'].forEach((key) => {
+      if (typeof step[key] === 'string' && suggestion[key]) step[key] = suggestion[key];
+    });
+    /* Add the sources it relied on, unless the step already has the same one. */
+    (suggestion.sources || []).forEach((source) => {
+      if (!step.sources.some((existing) => existing.url === source.url && existing.quote === source.quote)) step.sources.push(source);
+    });
+    Object.assign(step, engine.cleanFlow({ steps: [step] }).steps[0]);
+    aiTouched = true;
+    changed();
+    runChecks();
+    recordNow();
+    renderAll();
+    toast('Suggestion accepted. Check it against its sources.');
   }
 
   /* ---- One step ---- */
@@ -909,6 +1085,84 @@
     if (step.type === 'branch') branchForm(form, step);
     if (step.type === 'document') documentForm(form, step);
     if (step.type === 'outcome') outcomeForm(form, step);
+
+    sourcesForm(form, step);
+    YLN.assistant.renderStepHelper(form, assistantContext(), step);
+  }
+
+  /* ---- Sources: where the information in a step comes from ----
+     Only admins see these. They are removed from the copy visitors get. */
+  function sourcesForm(form, step) {
+    const box = listEditor({
+      title: 'Sources',
+      hint: 'Where the information in this step comes from, so anyone can check it later. Only admins see this: sources are never shown to visitors.',
+      items: step.sources,
+      addLabel: '+ Add a source',
+      itemName: 'Source',
+      create: () => ({ title: '', url: '', quote: '', checked: false }),
+      row: (source) => [
+        source.added === 'ai' ? el('p', { class: 'source-origin' }, [el('span', { class: 'badge badge-ai', text: 'Added by the AI assistant' }), ' ', YLN.assistant.matchBadge(source)]) : null,
+        textField({
+          label: 'Name of the page or law',
+          hint: 'For example: GOV.UK – Make a court claim for money',
+          value: source.title,
+          maxlength: 300,
+          onInput: (value) => {
+            source.title = value;
+            changed();
+          },
+        }),
+        textField({
+          label: 'Web address',
+          hint: 'Must start with https://',
+          value: source.url,
+          maxlength: 1000,
+          inputType: 'url',
+          onInput: (value) => {
+            source.url = value.trim();
+            changed();
+          },
+        }),
+        safeUrl(source.url) ? el('p', { class: 'source-open' }, externalLink(safeUrl(source.url), 'Open this page in a new tab')) : null,
+        textField({
+          label: 'Passage relied on (optional)',
+          hint: 'The exact words on that page that back up this step.',
+          value: source.quote,
+          maxlength: 2000,
+          multiline: true,
+          rows: 3,
+          onInput: (value) => {
+            source.quote = value;
+            changed();
+          },
+        }),
+        checkboxField({
+          label: 'I have read this source and it supports this step',
+          checked: source.checked,
+          onChange: (value) => {
+            source.checked = value;
+            changed();
+            recordNow();
+          },
+        }),
+      ],
+    });
+    box.classList.add('sources-editor');
+    if (!step.sources.length) {
+      box.appendChild(
+        checkboxField({
+          label: 'This step does not need a source (for example, it only asks for a name)',
+          checked: step.noSource === true,
+          onChange: (value) => {
+            if (value) step.noSource = true;
+            else delete step.noSource;
+            changed();
+            recordNow();
+          },
+        })
+      );
+    }
+    form.appendChild(box);
   }
 
   function moveStep(step, direction) {
@@ -1500,7 +1754,9 @@
       renderMain();
       renderCanvas();
       if (focusLastRow) {
-        const rows = main.querySelectorAll('.list-row');
+        /* Find this same list again in the redrawn form (by its title). */
+        const same = Array.from(main.querySelectorAll('.list-editor')).find((item) => item.querySelector('.list-title').textContent === options.title);
+        const rows = (same || main).querySelectorAll('.list-row');
         const last = rows[rows.length - 1];
         const input = last && last.querySelector('input, select, textarea');
         if (input) input.focus();

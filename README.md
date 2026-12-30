@@ -30,12 +30,15 @@ every service it uses has a free plan.
 5. [Publish the site on GitHub Pages](#5-publish-the-site-on-github-pages)
 6. [Connect the database (Supabase)](#6-connect-the-database-supabase)
 7. [Adding and removing admins](#7-adding-and-removing-admins)
-8. [Backups](#8-backups)
-9. [Security: what protects the site](#9-security-what-protects-the-site)
-10. [Changing the look and the wording](#10-changing-the-look-and-the-wording)
-11. [Not built yet: email steps](#11-not-built-yet-email-steps)
-12. [If something goes wrong](#12-if-something-goes-wrong)
-13. [Credits and licences](#13-credits-and-licences)
+8. [History: who changed what](#8-history-who-changed-what)
+9. [Sources for each step](#9-sources-for-each-step)
+10. [The AI assistant](#10-the-ai-assistant)
+11. [Backups](#11-backups)
+12. [Security: what protects the site](#12-security-what-protects-the-site)
+13. [Changing the look and the wording](#13-changing-the-look-and-the-wording)
+14. [Not built yet: email steps](#14-not-built-yet-email-steps)
+15. [If something goes wrong](#15-if-something-goes-wrong)
+16. [Credits and licences](#16-credits-and-licences)
 
 ---
 
@@ -125,13 +128,18 @@ js/admin-store.js       Sign-in, save, publish, delete (demo mode or database)
 js/admin-common.js      Shared admin pieces: sign-in check, pop-ups, messages
 js/admin-list.js        Runs admin/index.html
 js/admin-editor.js      Runs admin/editor.html (toolbar, forms, undo, save)
+js/admin-history.js     The History panel: who changed what, preview, restore
+js/admin-ai.js          The AI assistant panel and the "Suggest wording" helper
 js/flow-canvas.js       The canvas: drag boxes, draw arrows, zoom
 js/flow-map.js          The simple read-only map shown on phones
 js/vendor/supabase.js   Supabase's own library (not ours – do not edit)
 
 data/sample-flows.js    The sample small claims guide
 fonts/                  The two fonts, stored here so nothing loads from elsewhere
-supabase/schema.sql     Sets up the database tables and security rules
+supabase/schema.sql     Sets up the database tables, the history and the security rules
+supabase/functions/ai-assistant/index.ts
+                        The AI assistant. It runs inside Supabase, not in the
+                        website, so the AI key stays secret (section 10)
 .github/workflows/keep-supabase-awake.yml
                         A daily visit to the database so the free plan stays awake
 .nojekyll               Tells GitHub Pages to publish the files exactly as they are
@@ -205,6 +213,8 @@ keys move it, and **Delete** removes it.
 - Click the guide's **title** at the top to edit the title, the web address
   name and the description. (**Guide details** in the toolbar does the same.)
 - **Preview** lets you try the guide exactly as a visitor would.
+- **Publish** asks you to tick "I have checked this guide against its sources"
+  and lets you add a short note. Both are kept in the history (section 8).
 - **Save draft** saves your work without changing what visitors see.
   **Publish** makes the saved version live. **Unpublish** (on the list page)
   hides a guide again without deleting it.
@@ -392,7 +402,205 @@ select email, added_at from public.admins;
 
 ---
 
-## 8. Backups
+## 8. History: who changed what
+
+Every time a guide is created, saved, published, unpublished or deleted, the
+database writes an entry with **who** did it (their sign-in email), **when**,
+and a **full copy of the guide as it was at that moment**.
+
+You can see it in two places:
+
+- **In the editor: History** (toolbar, or the list on the left). Every version
+  of that guide, newest first. For each one you can:
+  - **What changed**: a plain list of the differences from the version before.
+  - **Preview**: try that version as a visitor would have seen it.
+  - **Restore**: load that version into the editor. Nothing is overwritten:
+    it arrives as an unsaved change, and when you save it becomes a new
+    version with the note "Restored version 3 from …".
+- **On the "Guides" page: Activity log.** Everything that has happened to
+  every guide, including deleted ones. **Download as a spreadsheet file**
+  gives you the complete log to keep or to hand to someone else.
+
+The Guides page also shows, for each guide, who created it, who last changed
+it and who published it.
+
+What makes it a trail you can rely on:
+
+- The **database** writes the entries, not the web page, so nobody can skip
+  them or sign them with someone else's name.
+- Entries **cannot be edited or deleted** from the website, not even by an admin.
+- The history is kept when a guide is deleted.
+- A published entry holds the exact copy visitors were shown, the tick
+  ("Sources confirmed") and any note the person wrote.
+- Saves made after accepting something from the AI assistant are marked
+  **AI-assisted**.
+
+Three honest limits:
+
+1. It proves which **account** did something. Give every person their own
+   login (section 7). A shared login cannot tell you who was at the keyboard.
+2. The **owner of the Supabase project** can do anything from the Supabase
+   dashboard, including to this history. Changes made there to a guide are
+   still logged, labelled "Directly in the database", but an owner who set
+   out to alter the record could. Keep the Supabase account to one or two
+   trusted people, with two-step sign-in. For an extra safeguard, download
+   the activity log now and then and keep the file somewhere else.
+3. Guides that existed before you switched the history on start with one
+   entry called "Starting point".
+
+**Switching it on if your site is already live:** open the Supabase dashboard >
+**SQL Editor** > **New query**, paste the whole of `supabase/schema.sql`, click
+**Run**. It is safe to run again: it keeps your guides, your admins and any
+history, and only adds what is missing. Do this before you publish the new
+website files, otherwise the admin area will say it cannot save.
+
+---
+
+## 9. Sources for each step
+
+Each step has a **Sources** section at the bottom of its form: the name of the
+page or law, its web address (must start with `https://`), optionally the exact
+passage relied on, and a tick for "I have read this source and it supports
+this step". A step that states no law (for example, one that only asks for a
+name) can be marked "does not need a source".
+
+- **Only admins see sources.** They are removed from the copy that visitors
+  receive: the database strips them when a guide is published, so they are
+  not in the page or in the data a visitor's browser downloads.
+- On the canvas each box carries a small tab: "2 sources", or a dashed
+  "No source".
+- **Checks** lists steps with no source, sources nobody has ticked, and
+  passages the AI assistant quoted that were not found on the page.
+- Missing sources **do not stop you publishing**, but the publish box tells you
+  what is missing and asks you to tick that you have checked the guide. The
+  tick is recorded in the history with your name.
+
+The sample small claims guide comes without sources, so that you can see what
+"No source" looks like and add your own.
+
+---
+
+## 10. The AI assistant
+
+An optional helper for admins. It can:
+
+- **Draft a full guide** from a topic and a list of official pages.
+- **Suggest wording** for one step (the box at the bottom of each step's form).
+- **Review this guide**: compare it with the official pages and list possible
+  problems, most serious first.
+
+It is told to work with the care of an experienced solicitor, but **it is a
+drafting aid, not a lawyer**. It can be wrong. It cannot confirm that a guide
+is legally correct, and nothing it produces is saved or published until a
+person chooses to. Whoever publishes the guide is responsible for it.
+
+### 10.1 How it stays honest
+
+1. You fill in the **briefing** (AI assistant panel): the topic, which part of
+   the UK, who it is for, and up to 8 **trusted pages**.
+2. The assistant may read **only official sites**: GOV.UK (including
+   legislation.gov.uk), judiciary.uk, parliament.uk, gov.scot, mygov.scot,
+   scotcourts.gov.uk, nidirect.gov.uk, justice-ni.gov.uk, Citizens Advice,
+   Advicenow, Acas, Shelter, MoneyHelper, National Debtline, the Law Society,
+   the Law Society of Scotland, the SRA and the ICO. Any other address is
+   refused. If you give fewer than three pages for England and Wales or the
+   whole UK, it also looks for matching pages on GOV.UK and shows you which
+   ones it found. For Scotland and Northern Ireland you must add the pages
+   yourself.
+3. The AI is given the text of those pages and told to use nothing else for
+   any figure, deadline, fee or form name, and to quote the passage it relied
+   on for each step.
+4. **Every quoted passage is then checked by the program, not by the AI.** Each
+   source the AI adds is labelled "Passage found on the page" or "Passage NOT
+   found on the page". A source that points at a page that was never read
+   blocks publishing until you remove or replace it.
+5. Anything the pages did not cover is listed under "Not covered by the
+   sources" for you to check yourself.
+6. AI sources arrive **unticked**. You still have to read each one.
+
+### 10.2 What it costs and what leaves your site
+
+- It uses Google's Gemini on the **free plan**, and Supabase's free allowance
+  of [500,000 function calls a month](https://supabase.com/docs/guides/functions/pricing).
+  No card is needed for either.
+- The free plan limits how many requests you can make per minute and per day
+  ([Google's rate limits](https://ai.google.dev/gemini-api/docs/rate-limits)).
+  If you hit the limit the assistant says so; wait a minute and try again.
+- **What is sent to Google:** the briefing, the guide you are editing, and the
+  text of the official pages. **Never** anything a visitor typed, and never
+  your password.
+- On the free plan Google may use what is sent to improve its products
+  ([Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing),
+  [terms](https://ai.google.dev/gemini-api/terms)). Guides are meant to be
+  public, so this is usually fine, but **do not put private or personal
+  details in the briefing notes**. The paid plan does not use your content in
+  that way, if you ever need that.
+- The free plan cannot search the live web, which is why the assistant works
+  from the pages you give it.
+
+### 10.3 Set up the AI assistant
+
+You need the database connected first (section 6) and the new
+`supabase/schema.sql` run once (section 8). Then:
+
+**A. Get a free key from Google**
+
+1. Go to <https://aistudio.google.com/apikey> and sign in with a Google account.
+2. Click **Create API key**. Copy the key. Treat it like a password: do not
+   paste it into any file in this folder, and do not email it.
+
+**B. Put the assistant into Supabase**
+
+1. Open your project in the Supabase dashboard and click **Edge Functions** in
+   the left menu.
+2. Click **Deploy a new function** and choose **Via Editor**.
+3. Name it exactly `ai-assistant`.
+4. In VS Code open `supabase/functions/ai-assistant/index.ts`, select everything
+   (**Ctrl+A**), copy (**Ctrl+C**). In the Supabase editor delete the example
+   code and paste yours (**Ctrl+V**).
+5. Click **Deploy function**.
+
+**C. Give it the key**
+
+1. Still under **Edge Functions**, open **Secrets**.
+2. Add a secret with the name `GEMINI_API_KEY` and paste the key as its value.
+   Save.
+
+**D. Try it**
+
+1. Sign in to the admin area, open a guide, click **AI assistant**.
+2. Fill in **Topic**, add one official page, and click **Review this guide**.
+   An answer within a minute or so means it is working.
+
+Optional secrets (same place as the key):
+
+| Name | What it does |
+|---|---|
+| `GEMINI_MODEL` | Use a different Google model. Only needed if Google retires the one named near the top of `index.ts`. |
+| `AI_ALLOWED_SITES` | Extra sites the assistant may read, separated by commas, for example `example.org.uk,another.org.uk`. Add only sites you would trust as a source of law. |
+
+If you change `index.ts` later, repeat step B (open the function, paste the
+new code, deploy). Publishing the website on GitHub does not update it.
+
+### 10.4 If the assistant does not work
+
+| What you see | What to do |
+|---|---|
+| "The AI assistant has not been set up yet" | The function is missing or has a different name. Repeat step B; the name must be `ai-assistant`. |
+| "Invalid JWT" or "Missing authorization header" | In Supabase open Edge Functions > `ai-assistant` > Details (or Settings) and switch **Verify JWT** off, then save. The function does its own, stricter check: it only answers people on the admin list. |
+| "Only admins can use the AI assistant" | Sign out and in again. If it persists, check the account is on the admin list (section 7). |
+| "The AI key has not been added yet" / "Google did not accept the AI key" | Repeat step C. Check there are no spaces before or after the key. |
+| "Google did not recognise the AI model name" | Google has retired the model. Add a `GEMINI_MODEL` secret with a current model name from [Google's model list](https://ai.google.dev/gemini-api/docs/models). |
+| "The free AI allowance is used up for the moment" | Wait a minute. If it happens every time, you have reached the daily limit: try again tomorrow. |
+| "None of the source pages could be read" | Check the addresses in the briefing start with `https://` and are on the list in 10.1. |
+| "The AI took too long to answer" | Try again with fewer pages or a narrower topic. |
+
+To see what happened inside the function: Edge Functions > `ai-assistant` >
+**Logs**.
+
+---
+
+## 11. Backups
 
 The free Supabase plan does not keep automatic backups for you, so keep your own:
 
@@ -401,12 +609,16 @@ The free Supabase plan does not keep automatic backups for you, so keep your own
 2. Keep it somewhere safe. Do this whenever you have made changes you would
    not want to redo.
 
+The backup holds the guides as they are now, including their sources. It does
+not hold the history: for that, use **Download as a spreadsheet file** under
+the activity log (section 8).
+
 To restore, click **Import** and choose the file. Imported guides arrive as
 drafts, so nothing goes live until you check and publish them.
 
 ---
 
-## 9. Security: what protects the site
+## 12. Security: what protects the site
 
 - **The database decides who can do what, not the web pages.** The rules in
   `supabase/schema.sql` ("Row Level Security") say: anyone can read published
@@ -425,6 +637,15 @@ drafts, so nothing goes live until you check and publish them.
 - **Admin sign-in lasts only while the tab is open.**
 - **Nothing is loaded from other websites**: the fonts and the Supabase library
   are stored in this folder.
+- **The history cannot be rewritten from the website.** The database writes
+  it, stamps it with the signed-in person, and refuses edits and deletions
+  (section 8).
+- **Sources and the AI briefing never reach visitors.** The database removes
+  them when a guide is published.
+- **The AI key is not in the website.** It is stored as a secret inside
+  Supabase. The assistant answers only signed-in admins, reads only the
+  official sites listed in section 10.1, and treats everything on those pages
+  as text to work on, never as instructions.
 
 How this was tested: the database script was run against a real Postgres
 database behind PostgREST (the same software Supabase uses for its data API),
@@ -432,6 +653,16 @@ with a stand-in for Supabase's sign-in service. Signing in, saving, publishing
 and unpublishing worked, and 18 attempts to read drafts, change guides or
 change the admin list without permission were all refused. It has **not** been
 run against a live Supabase project, so follow section 6.6 to check yours.
+
+The history and sources were tested the same way (who is recorded, version
+numbers, restoring, attempts to forge, edit or delete entries, and that
+published copies contain no sources). The AI assistant was tested by running
+the real function with real GOV.UK, legislation.gov.uk and Citizens Advice
+pages, but with a **stand-in for Google's AI**, because no Google key was
+available during the build. So the sign-in check, the list of allowed sites,
+the passage checking and the error messages are tested; the quality of
+Gemini's own writing, and the connection to Google from your Supabase project,
+are not. Step D in section 10.3 is your check for that.
 
 Sensible extra steps for you:
 
@@ -442,7 +673,7 @@ Sensible extra steps for you:
 
 ---
 
-## 10. Changing the look and the wording
+## 13. Changing the look and the wording
 
 - **Colours, fonts and spacing** are listed at the top of `css/base.css`.
   Change a value there and it changes everywhere.
@@ -456,7 +687,7 @@ and change the `/your-legal-navigator/` paths in it to match.
 
 ---
 
-## 11. Not built yet: email steps
+## 14. Not built yet: email steps
 
 Email steps were deliberately left for a later stage. When you are ready, the
 plan is:
@@ -473,7 +704,7 @@ sending email needs a secret key.
 
 ---
 
-## 12. If something goes wrong
+## 15. If something goes wrong
 
 | What you see | What to do |
 |---|---|
@@ -482,6 +713,8 @@ sending email needs a secret key.
 | "This account is not an admin" | Run the `insert into public.admins …` line from section 6.4 for that email. |
 | "The guides could not be loaded" on the home page | Check the address and key in `js/config.js`. Then open the Supabase dashboard: if the project says **Paused**, click **Restore**. |
 | "You do not have permission to do that" | Sign out and in again. If it persists, re-run `supabase/schema.sql` (it is safe to run again). |
+| "The activity log could not be loaded", or saving fails after an update | Run the new `supabase/schema.sql` once (section 8). |
+| The AI assistant shows an error | See section 10.4. |
 | The site shows an old version | Wait a minute, then press **Ctrl+F5** to reload without the saved copy. |
 | GitHub emails to say a scheduled workflow was disabled | Open the repository on GitHub > Actions > Keep Supabase awake > Enable workflow. |
 
@@ -492,7 +725,7 @@ data intact.
 
 ---
 
-## 13. Credits and licences
+## 16. Credits and licences
 
 - [supabase-js](https://github.com/supabase/supabase-js) 2.109.0 – MIT licence
   (`js/vendor/supabase.js`).

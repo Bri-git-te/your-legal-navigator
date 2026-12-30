@@ -87,7 +87,8 @@
             <p class="canvas-hint" id="canvas-hint">Drag a box to move it. Drag from a dot to connect two steps. Select a box to edit it.</p>
           </div>
 
-          <!-- The form for whatever is selected (a step, guide details, checks) -->
+          <!-- The form for whatever is selected (a step, guide details, checks,
+               history, AI assistant) -->
           <section class="editor-main" id="editor-main" aria-live="off"></section>
         </div>
       </div>
@@ -97,7 +98,7 @@
     <dialog id="preview-dialog" class="dialog-wide" aria-labelledby="preview-title">
       <div class="preview-banner">
         <h2 id="preview-title">Preview</h2>
-        <p>This is how visitors will see the guide. Nothing you enter here is saved.</p>
+        <p id="preview-text">This is how visitors will see the guide. Nothing you enter here is saved.</p>
         <button type="button" id="preview-close" class="btn btn-secondary btn-small">Close preview</button>
       </div>
       <div id="preview-root"></div>
@@ -114,6 +115,8 @@
     <script defer src="../js/flow-runner.js"></script>
     <script defer src="../js/flow-map.js"></script>
     <script defer src="../js/flow-canvas.js"></script>
+    <script defer src="../js/admin-history.js"></script>
+    <script defer src="../js/admin-ai.js"></script>
     <script defer src="../js/admin-editor.js"></script>
   </body>
 </html>

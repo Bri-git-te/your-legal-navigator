@@ -19,11 +19,25 @@
    Every step may also have  pos: { x, y }  – where its box sits on the
    admin's canvas. Visitors never see or use it.
 
+   ADMIN-ONLY PARTS (removed from the copy that visitors receive):
+     step.sources   where the information in the step comes from:
+                    [{ title, url, quote, checked, added, match }]
+                      quote    the passage relied on
+                      checked  a person has ticked "I have checked this"
+                      added    'ai' if the AI assistant added it
+                      match    for AI sources: was the passage found on the
+                               page?  'found' | 'not-found' | 'not-read'
+     step.noSource  true = "this step does not need a source"
+     flow.briefing  what the AI assistant is told about this guide:
+                    { topic, jurisdiction, audience, notes, sources: [{ title, url }] }
+
    This file knows how to:
      - tidy up a guide that came from the database or a file   (cleanFlow)
      - work out which step comes next                          (nextStepId, resolveStep)
      - fill {{placeholders}} with the visitor's answers        (fillTemplate)
      - check a guide for mistakes before it is published       (validateFlow)
+     - remove the admin-only parts                             (publicFlow)
+     - count sources, and list what changed between versions   (sourceSummary, diffFlows)
 
    The visitor pages AND the admin editor both use it, so the rules are
    written only once.
@@ -61,6 +75,9 @@
     at_least: 'is at least',
     at_most: 'is at most',
   };
+
+  /* Which part of the UK a guide is about. The law differs between them. */
+  const JURISDICTIONS = ['England and Wales', 'Scotland', 'Northern Ireland', 'The whole UK'];
 
   const KEY_PATTERN = /^[a-z][a-z0-9_]*$/; // e.g. amount_owed
   const PLACEHOLDER_PATTERN = /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g; // e.g. {{amount_owed}}
@@ -109,7 +126,39 @@
         usedIds.add(step.id);
         return true;
       });
-    return { start: text(source.start, 60), steps: steps };
+    return { start: text(source.start, 60), steps: steps, briefing: cleanBriefing(source.briefing) };
+  }
+
+  /* What the AI assistant is told about a guide (admin only). */
+  function cleanBriefing(raw) {
+    const source = raw && typeof raw === 'object' ? raw : {};
+    return {
+      topic: text(source.topic, 300),
+      jurisdiction: JURISDICTIONS.includes(source.jurisdiction) ? source.jurisdiction : JURISDICTIONS[0],
+      audience: text(source.audience, 300),
+      notes: text(source.notes, 2000),
+      sources: (Array.isArray(source.sources) ? source.sources : []).slice(0, 8).map((item) => ({
+        title: text(item && item.title, 300),
+        url: text(item && item.url, 1000),
+      })),
+    };
+  }
+
+  /* Where the information in a step comes from (admin only). */
+  function cleanSources(raw) {
+    return (Array.isArray(raw) ? raw : []).slice(0, 12).map((item) => {
+      const source = {
+        title: text(item && item.title, 300),
+        url: text(item && item.url, 1000),
+        quote: text(item && item.quote, 2000),
+        checked: !!(item && item.checked === true),
+      };
+      if (item && item.added === 'ai') {
+        source.added = 'ai';
+        source.match = ['found', 'not-found', 'not-read'].includes(item.match) ? item.match : 'not-read';
+      }
+      return source;
+    });
   }
 
   function cleanStep(raw) {
@@ -127,6 +176,10 @@
     }
 
     if (raw.type !== 'branch') step.body = text(raw.body, 10000);
+
+    /* Admin only: the sources behind this step. */
+    step.sources = cleanSources(raw.sources);
+    if (raw.noSource === true) step.noSource = true;
 
     if (raw.type === 'info' || raw.type === 'document') step.next = text(raw.next, 60);
 
@@ -423,6 +476,17 @@
         checkTarget(step, step.next, 'This step');
       }
 
+      (step.sources || []).forEach((source, index) => {
+        const name = source.title.trim() ? 'Source "' + source.title + '"' : 'Source ' + (index + 1);
+        if (/^https:\/\//i.test(source.url.trim())) return;
+        if (source.match === 'not-read') {
+          /* The AI assistant pointed at a page that it was never given. */
+          error(step.id, 'The AI assistant relied on a page it did not read. Open this step and remove that source, or replace it with a real one.');
+        } else {
+          error(step.id, name + ' needs a web address starting with https://');
+        }
+      });
+
       if (step.type === 'outcome') {
         step.links.forEach((link, index) => {
           const name = link.label.trim() ? 'Link "' + link.label + '"' : 'Link ' + (index + 1);
@@ -502,6 +566,8 @@
     fresh.title = step.title;
     if (newType !== 'branch') fresh.body = step.body || '';
     if (step.pos) fresh.pos = step.pos;
+    fresh.sources = step.sources || [];
+    if (step.noSource) fresh.noSource = true;
     ports(fresh).forEach((port, index) => {
       port.owner[port.property] = targets[index] || '';
     });
@@ -528,7 +594,112 @@
     first.next = last.id;
     last.title = 'What to do next';
     last.body = 'Explain the result and link to official help.';
-    return { start: first.id, steps: [first, last] };
+    return cleanFlow({ start: first.id, steps: [first, last] });
+  }
+
+  /* ---------- admin-only parts: sources, briefing, versions ---------- */
+
+  /* The copy of a guide that visitors may receive: no sources, no briefing.
+     (The database does the same thing itself when a guide is published –
+     see private.public_definition in supabase/schema.sql.) */
+  function publicFlow(flow) {
+    const clean = cleanFlow(flow);
+    delete clean.briefing;
+    clean.steps.forEach((step) => {
+      delete step.sources;
+      delete step.noSource;
+    });
+    return clean;
+  }
+
+  /* How well is a guide backed by sources?
+     -> { missing: [steps with no source], unchecked: [{ step, source }],
+          unmatched: [{ step, source }], total: number of sources } */
+  function sourceSummary(flow) {
+    const summary = { missing: [], unchecked: [], unmatched: [], total: 0 };
+    (flow.steps || []).forEach((step) => {
+      const sources = step.sources || [];
+      summary.total += sources.length;
+      if (!sources.length && !step.noSource) summary.missing.push(step);
+      sources.forEach((source) => {
+        if (!source.checked) summary.unchecked.push({ step: step, source: source });
+        if (source.added === 'ai' && source.match !== 'found') summary.unmatched.push({ step: step, source: source });
+      });
+    });
+    return summary;
+  }
+
+  /* List, in plain words, what is different between two versions of a guide.
+     Each version is { title, slug, summary, definition }.
+     -> [{ stepId, text }]   (stepId is '' for changes to the guide as a whole) */
+  function diffFlows(before, after) {
+    const changes = [];
+    const add = (stepId, message) => changes.push({ stepId: stepId, text: message });
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const quote = (value) => '"' + (String(value || '').length > 60 ? String(value).slice(0, 59) + '…' : String(value || '')) + '"';
+    const name = (step) => STEP_TYPES[step.type].label + ' ' + quote(step.title || 'Untitled step');
+
+    if ((before.title || '') !== (after.title || '')) add('', 'Title changed from ' + quote(before.title) + ' to ' + quote(after.title) + '.');
+    if ((before.slug || '') !== (after.slug || '')) add('', 'Web address changed from ' + quote(before.slug) + ' to ' + quote(after.slug) + '.');
+    if ((before.summary || '') !== (after.summary || '')) add('', 'Short description changed.');
+
+    const oldFlow = cleanFlow(before.definition);
+    const newFlow = cleanFlow(after.definition);
+    if (!same(oldFlow.briefing, newFlow.briefing)) add('', 'AI briefing changed.');
+
+    const oldStart = findStep(oldFlow, oldFlow.start);
+    const newStart = findStep(newFlow, newFlow.start);
+    if (oldFlow.start !== newFlow.start && newStart) add('', 'First step changed' + (oldStart ? ' from ' + quote(oldStart.title) : '') + ' to ' + quote(newStart.title) + '.');
+
+    oldFlow.steps.forEach((step) => {
+      if (!findStep(newFlow, step.id)) add('', 'Removed: ' + name(step) + '.');
+    });
+
+    /* The words used for each part of a step. */
+    const PARTS = {
+      type: 'kind of step',
+      title: 'heading',
+      body: 'text',
+      hint: 'hint',
+      answerKey: 'answer name',
+      answerType: 'kind of answer',
+      required: 'whether an answer is required',
+      options: 'options',
+      rules: 'rules',
+      fields: 'details to collect',
+      documentTitle: 'document title',
+      template: 'document text',
+      links: 'useful links',
+      sources: 'sources',
+      noSource: '"does not need a source" setting',
+    };
+    let onlyMoved = 0;
+
+    newFlow.steps.forEach((step) => {
+      const old = findStep(oldFlow, step.id);
+      if (!old) return add(step.id, 'Added: ' + name(step) + '.');
+
+      const parts = Object.keys(PARTS)
+        .filter((key) => !same(old[key], step[key]))
+        .map((key) => PARTS[key]);
+      /* Did any arrow leaving this step change where it points? */
+      const targets = (item) => ports(item).map((port) => port.owner[port.property] || '');
+      const rewired = !same(targets(old), targets(step));
+      /* Options and rules hold their own arrows: do not report those twice. */
+      const withoutArrows = (list) => (list || []).map((item) => Object.assign({}, item, { next: '' }));
+      const reallyChanged = parts.filter((part) => {
+        if (part === 'options') return !same(withoutArrows(old.options), withoutArrows(step.options));
+        if (part === 'rules') return !same(withoutArrows(old.rules), withoutArrows(step.rules));
+        return true;
+      });
+      if (rewired) reallyChanged.push('where it leads next');
+
+      if (reallyChanged.length) add(step.id, 'Changed in ' + name(step) + ': ' + reallyChanged.join(', ') + '.');
+      else if (!same(old.pos, step.pos)) onlyMoved += 1;
+    });
+
+    if (onlyMoved) add('', onlyMoved === 1 ? 'One box was moved on the canvas.' : onlyMoved + ' boxes were moved on the canvas.');
+    return changes;
   }
 
   YLN.engine = {
@@ -537,7 +708,11 @@
     OPERATORS,
     KEY_PATTERN,
     BUILT_IN_KEYS,
+    JURISDICTIONS,
     cleanFlow,
+    publicFlow,
+    sourceSummary,
+    diffFlows,
     findStep,
     makeAnswer,
     parseNumber,
