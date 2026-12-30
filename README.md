@@ -124,8 +124,9 @@ js/flow-page.js         Runs flow.html
 js/admin-store.js       Sign-in, save, publish, delete (demo mode or database)
 js/admin-common.js      Shared admin pieces: sign-in check, pop-ups, messages
 js/admin-list.js        Runs admin/index.html
-js/admin-editor.js      Runs admin/editor.html
-js/flow-map.js          Draws the map of a guide in the editor
+js/admin-editor.js      Runs admin/editor.html (toolbar, forms, undo, save)
+js/flow-canvas.js       The canvas: drag boxes, draw arrows, zoom
+js/flow-map.js          The simple read-only map shown on phones
 js/vendor/supabase.js   Supabase's own library (not ours – do not edit)
 
 data/sample-flows.js    The sample small claims guide
@@ -154,19 +155,61 @@ A guide is made of **steps**. There are five kinds:
 | Document | A short form, then a finished document | Letters. The visitor can print it, save it as a PDF, download it for Word, or copy the text |
 | Outcome | A final page with next steps and links | The end of a path |
 
-Useful things to know:
+### The canvas
+
+On a tablet or computer the editor opens on the **Canvas**: every step is a
+box, and every path a visitor can take is an arrow.
+
+| To do this | Do this |
+|---|---|
+| Add a step | Click one of the **Add** buttons, or drag it to the place you want |
+| Edit a step | Click its box. The form opens on the right. **Close** hides it again |
+| Move a step | Drag its box. Positions are saved with the guide |
+| Connect two steps | Drag from a dot on the right of a box to the box that comes next |
+| Add the next step in one go | Drag from a dot to an empty space, then choose the kind of step |
+| Point a path somewhere else | Drag from the same dot to a different box |
+| Remove an arrow | Click the arrow, then its red cross (or press **Delete**) |
+| Delete a step | Click the small **bin** in the corner of its box. A pop-up asks you to confirm and lists the arrows that will be left unconnected |
+| Change the kind of step | Click the box, then use **Kind of step** in the form |
+| Choose the first step | Click the box, then **Make this the first step** |
+| Move around | Drag the background, or scroll |
+| Zoom | **Ctrl + scroll**, pinch on a touch screen, or the buttons bottom left. **Fit** shows everything |
+| Edit the guide's title or description | Click the **title** at the top of the page (or **Guide details**) |
+| Tidy the layout | **Tidy up** lines the boxes up again from left to right |
+| Undo a mistake | **Undo** / **Redo**, or **Ctrl+Z** / **Ctrl+Y** |
+
+How to read a box:
+
+- Each row at the bottom of a box is one way out of that step: one per choice
+  in a question, one per rule in a Branch (plus "Otherwise").
+- A **solid dot** is connected. A **hollow red dot** leads nowhere yet.
+- A red or amber **!** means the checks found something in that step. Click the
+  box to see what.
+- The dark **FIRST STEP** label marks where visitors begin.
+
+Prefer a list? Click **List** next to **Canvas** to see the steps as a numbered
+list with the form beside it. Both views edit the same guide, so you can switch
+at any time. On a phone only the list is shown, because a canvas needs room.
+
+With the keyboard: **Tab** moves between boxes, **Enter** opens one, the arrow
+keys move it, and **Delete** removes it.
+
+### Useful things to know
 
 - Each choice in a question can lead to a different step. That is how paths split.
 - Each question has a short **answer name** (for example `amount`). Write
   `{{amount}}` in later text or in a document and the visitor's answer appears
   there. `{{today}}` gives today's date.
-- **Map** shows the whole guide as a diagram. **Checks** lists anything that is
-  broken (for example a choice that leads nowhere). A guide with problems cannot
-  be published.
+- **Checks** lists anything that is broken (for example a choice that leads
+  nowhere). A guide with problems cannot be published.
+- Click the guide's **title** at the top to edit the title, the web address
+  name and the description. (**Guide details** in the toolbar does the same.)
 - **Preview** lets you try the guide exactly as a visitor would.
 - **Save draft** saves your work without changing what visitors see.
   **Publish** makes the saved version live. **Unpublish** (on the list page)
   hides a guide again without deleting it.
+- Undo only remembers changes made since you opened the page. Closing the page
+  without saving loses unsaved work (the browser warns you first).
 
 ---
 

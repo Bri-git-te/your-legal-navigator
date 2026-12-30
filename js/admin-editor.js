@@ -5,12 +5,20 @@
      editor.html           a brand-new guide
      editor.html?id=…      an existing guide
 
+   There are two ways to look at a guide:
+     Canvas  every step is a box you can drag and connect (flow-canvas.js).
+             Selecting a box opens its form in a panel on the right.
+     List    the steps as a numbered list, with the form beside it.
+             This is the only view on phones.
+
    How this file is organised:
      1. Loading the guide
      2. The top bar            (save, publish, preview)
-     3. The list on the left   (guide details, steps, map, checks)
-     4. The forms on the right (one per kind of step)
-     5. Small form-building helpers
+     3. Undo and redo
+     4. The toolbar and the canvas
+     5. The list on the left   (guide details, steps, checks)
+     6. The forms              (one per kind of step)
+     7. Small form-building helpers
 
    The guide being edited lives in the variable "guide". Typing in a form
    changes "guide" straight away; nothing reaches the database until the
@@ -27,7 +35,9 @@
   const SLUG_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
   let guide = null; // { id, slug, title, summary, definition: { start, steps } }
-  let selected = 'details'; // 'details', 'map', 'checks' or the id of a step
+  let selected = 'details'; // 'details', 'map', 'checks', the id of a step, or '' (nothing: canvas only)
+  let view = 'canvas'; // 'canvas' or 'list' (phones always get the list)
+  let canvas = null; // the canvas, created the first time it is shown
   let unsaved = false; // are there changes that have not been saved?
   let autoSlug = false; // keep the web address in step with the title (new guides only)
   let publishedAt = null; // when the guide was last published (null = never)
@@ -37,8 +47,20 @@
   const app = document.getElementById('app');
   const main = document.getElementById('editor-main');
   const side = document.getElementById('side-list');
-  const nameHeading = document.getElementById('guide-name');
+  const nameText = document.getElementById('guide-name-text');
   const statusLine = document.getElementById('save-status');
+  const layout = document.getElementById('editor-layout');
+  const sideBox = document.getElementById('editor-side');
+  const canvasArea = document.getElementById('canvas-area');
+  const viewBar = document.getElementById('view-bar');
+
+  /* The canvas needs room, so it is only offered on tablets and computers. */
+  const wideScreen = window.matchMedia('(min-width: 56rem)');
+  const VIEW_KEY = 'yln-editor-view'; // remembers Canvas or List in this browser
+
+  function canvasShown() {
+    return wideScreen.matches && view === 'canvas';
+  }
 
   YLN.admin.start({ app: app, onReady: load });
 
@@ -68,7 +90,21 @@
       return showMissing(error.message);
     }
 
+    try {
+      if (window.localStorage.getItem(VIEW_KEY) === 'list') view = 'list';
+    } catch (error) {
+      /* storage is blocked: just use the canvas */
+    }
+    /* An existing guide opens on the bare canvas; a new one asks for its title first. */
+    if (id && canvasShown()) selected = '';
+
     document.getElementById('save-button').addEventListener('click', () => save());
+    /* Clicking the guide's title opens its details, ready to type in. */
+    document.getElementById('guide-name-button').addEventListener('click', () => {
+      select('details');
+      const field = main.querySelector('input');
+      if (field) field.focus({ preventScroll: !canvasShown() });
+    });
     document.getElementById('publish-button').addEventListener('click', publish);
     document.getElementById('preview-button').addEventListener('click', openPreview);
     document.getElementById('preview-close').addEventListener('click', () => document.getElementById('preview-dialog').close());
@@ -77,16 +113,40 @@
     window.addEventListener('beforeunload', (event) => {
       if (unsaved) event.preventDefault();
     });
-    /* Ctrl+S (or Cmd+S on a Mac) saves the draft. */
+    /* Keyboard shortcuts: Ctrl+S saves, Ctrl+Z undoes, Ctrl+Y (or Ctrl+Shift+Z)
+       redoes. On a Mac use Cmd instead of Ctrl. */
     document.addEventListener('keydown', (event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === 's') {
         event.preventDefault();
         save();
+        return;
+      }
+      /* While typing in a box, leave Ctrl+Z to the browser's own "undo typing". */
+      const tag = event.target && event.target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.querySelector('dialog[open]')) return;
+      if (key === 'z' || key === 'y') {
+        event.preventDefault();
+        if (key === 'y' || event.shiftKey) redo();
+        else undo();
       }
     });
 
+    /* Zoom buttons in the corner of the canvas */
+    document.getElementById('zoom-in').addEventListener('click', () => canvas.zoomBy(1.25));
+    document.getElementById('zoom-out').addEventListener('click', () => canvas.zoomBy(0.8));
+    document.getElementById('zoom-level').addEventListener('click', () => canvas.resetZoom());
+    document.getElementById('zoom-fit').addEventListener('click', () => canvas.fit());
+
+    /* Switch to the list automatically if the window becomes phone-sized. */
+    wideScreen.addEventListener('change', renderAll);
+    window.addEventListener('resize', fitToWindow);
+
+    buildViewBar();
     runChecks();
     renderAll();
+    recordNow(); // the starting point for Undo
   }
 
   function showMissing(message) {
@@ -113,14 +173,19 @@
   /* Call this whenever the admin changes anything. */
   function changed() {
     unsaved = true;
+    historyPending = true;
+    recordSoon();
     renderStatus();
+    updateViewBar();
     refreshSoon();
   }
 
-  /* Re-run the checks and redraw the list on the left, shortly after typing stops. */
+  /* Re-run the checks and redraw the list and the canvas, shortly after typing stops. */
   const refreshSoon = debounce(() => {
     runChecks();
+    updateViewBar();
     renderSide();
+    renderCanvas();
   }, 300);
 
   function runChecks() {
@@ -128,7 +193,7 @@
   }
 
   function renderStatus() {
-    nameHeading.textContent = guide.title.trim() || 'Untitled guide';
+    nameText.textContent = guide.title.trim() || 'Untitled guide';
     document.title = (guide.title.trim() || 'New guide') + ' – Admin – Your Legal Navigator';
 
     let text;
@@ -215,20 +280,295 @@
   }
 
   /* ======================================================================
-     3. THE LIST ON THE LEFT
+     3. UNDO AND REDO
+     ----------------------------------------------------------------------
+     After every change a copy of the whole guide is kept (as text). Undo
+     simply goes back to the previous copy. Typing is grouped: a copy is
+     taken when typing pauses, not for every letter.
+     ====================================================================== */
+
+  let history = []; // copies of the guide, oldest first
+  let historyIndex = -1; // which copy matches what is on screen
+  let historyPending = false; // has something changed since the last copy?
+
+  function snapshot() {
+    return JSON.stringify({ title: guide.title, slug: guide.slug, summary: guide.summary, definition: flow() });
+  }
+
+  /* Take a copy now. */
+  function recordNow() {
+    historyPending = false;
+    const now = snapshot();
+    if (now !== history[historyIndex]) {
+      history = history.slice(0, historyIndex + 1); // a new change discards anything "redoable"
+      history.push(now);
+      if (history.length > 100) history.shift(); // keep the last 100 changes
+      historyIndex = history.length - 1;
+    }
+    updateViewBar();
+  }
+
+  /* Take a copy once typing has paused for half a second. */
+  const recordSoon = debounce(() => {
+    if (historyPending) recordNow();
+  }, 500);
+
+  function undo() {
+    if (historyPending) recordNow();
+    if (historyIndex <= 0) return;
+    historyIndex -= 1;
+    restore('Undone.');
+  }
+
+  function redo() {
+    if (historyPending) recordNow();
+    if (historyIndex >= history.length - 1) return;
+    historyIndex += 1;
+    restore('Redone.');
+  }
+
+  /* Put an earlier copy of the guide back on screen. */
+  function restore(message) {
+    const copy = JSON.parse(history[historyIndex]);
+    guide.title = copy.title;
+    guide.slug = copy.slug;
+    guide.summary = copy.summary;
+    guide.definition = engine.cleanFlow(copy.definition);
+    history[historyIndex] = snapshot();
+    unsaved = true;
+    runChecks();
+    renderAll();
+    toast(message);
+  }
+
+  /* ======================================================================
+     4. THE TOOLBAR AND THE CANVAS
+     ====================================================================== */
+
+  const bar = {}; // the parts of the toolbar that change (filled in by buildViewBar)
+
+  /* Build the toolbar once. updateViewBar() then shows, hides and
+     enables its parts as things change. */
+  function buildViewBar() {
+    const smallButton = (label, title, onclick) => el('button', { type: 'button', class: 'btn btn-secondary btn-small', title: title, onclick: onclick }, label);
+
+    bar.canvasTab = el('button', { type: 'button', class: 'view-tab', onclick: () => setView('canvas') }, 'Canvas');
+    bar.listTab = el('button', { type: 'button', class: 'view-tab', onclick: () => setView('list') }, 'List');
+    bar.viewSwitch = el('div', { class: 'view-switch', role: 'group', 'aria-label': 'How to show this guide' }, [bar.canvasTab, bar.listTab]);
+
+    bar.add = el('div', { class: 'view-group', role: 'group', 'aria-label': 'Add a step' }, [
+      el('span', { class: 'view-label', text: 'Add:' }),
+      Object.keys(engine.STEP_TYPES).map(addButton),
+    ]);
+
+    bar.undo = smallButton('Undo', 'Undo the last change (Ctrl+Z)', undo);
+    bar.redo = smallButton('Redo', 'Redo (Ctrl+Y)', redo);
+
+    bar.tidy = smallButton('Tidy up', 'Line all the boxes up neatly', () => {
+      canvas.tidy();
+      changed();
+      recordNow();
+    });
+    bar.details = smallButton('Guide details', 'Title, web address and description', () => select(selected === 'details' ? '' : 'details'));
+    bar.checksBadge = el('span', { class: 'badge' });
+    bar.checks = el('button', { type: 'button', class: 'btn btn-secondary btn-small', onclick: () => select(selected === 'checks' ? '' : 'checks') }, ['Checks', bar.checksBadge]);
+    bar.canvasOnly = el('div', { class: 'view-group view-group-end' }, [bar.tidy, bar.details, bar.checks]);
+
+    [bar.viewSwitch, bar.add, el('div', { class: 'view-group' }, [bar.undo, bar.redo]), bar.canvasOnly].forEach((part) => viewBar.appendChild(part));
+  }
+
+  function updateViewBar() {
+    if (!bar.undo) return; // not built yet
+    const showCanvas = canvasShown();
+    bar.viewSwitch.hidden = !wideScreen.matches;
+    bar.canvasTab.setAttribute('aria-pressed', showCanvas ? 'true' : 'false');
+    bar.listTab.setAttribute('aria-pressed', showCanvas ? 'false' : 'true');
+    bar.add.hidden = !showCanvas;
+    bar.canvasOnly.hidden = !showCanvas;
+    bar.undo.disabled = historyIndex <= 0 && !historyPending;
+    bar.redo.disabled = historyPending || historyIndex >= history.length - 1;
+    bar.details.setAttribute('aria-pressed', selected === 'details' ? 'true' : 'false');
+    bar.checks.setAttribute('aria-pressed', selected === 'checks' ? 'true' : 'false');
+
+    const errorCount = problems.filter((problem) => problem.level === 'error').length;
+    const warningCount = problems.length - errorCount;
+    bar.checksBadge.className = 'badge ' + (errorCount ? 'badge-error' : warningCount ? 'badge-changed' : 'badge-live');
+    bar.checksBadge.textContent = errorCount ? errorCount + ' to fix' : warningCount ? warningCount + ' to check' : 'All good';
+  }
+
+  function setView(name) {
+    view = name;
+    try {
+      window.localStorage.setItem(VIEW_KEY, name);
+    } catch (error) {
+      /* storage is blocked: the choice just will not be remembered */
+    }
+    renderAll();
+    if (canvasShown() && engine.findStep(flow(), selected)) canvas.reveal(selected);
+  }
+
+  /* One "Add" button per kind of step. Click it to add the step in the
+     middle of the canvas, or drag it to the exact place you want. */
+  function addButton(type) {
+    const label = engine.STEP_TYPES[type].label;
+    const button = el('button', { type: 'button', class: 'add-chip add-chip-' + type, title: 'Click to add, or drag onto the canvas. ' + engine.STEP_TYPES[type].help }, label);
+    let drag = null; // set while the button is being dragged
+    let skipClick = false;
+
+    button.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      drag = { x: event.clientX, y: event.clientY, ghost: null };
+      button.setPointerCapture(event.pointerId);
+    });
+    button.addEventListener('pointermove', (event) => {
+      if (!drag) return;
+      if (!drag.ghost) {
+        if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+        /* A small copy of the button that follows the pointer. */
+        drag.ghost = el('div', { class: 'add-ghost add-chip-' + type, 'aria-hidden': 'true' }, label);
+        document.body.appendChild(drag.ghost);
+      }
+      drag.ghost.style.left = event.clientX + 'px';
+      drag.ghost.style.top = event.clientY + 'px';
+      drag.ghost.classList.toggle('add-ghost-ok', canvas.contains(event.clientX, event.clientY));
+    });
+    const finish = (event, cancelled) => {
+      const done = drag;
+      drag = null;
+      if (!done) return;
+      /* The browser normally follows this with a "click". We have dealt with
+         the press here already, so ignore that click. (Handling it here is
+         more reliable on touch screens, which sometimes skip the click.) */
+      skipClick = true;
+      window.setTimeout(() => (skipClick = false), 400);
+      if (cancelled) {
+        if (done.ghost) done.ghost.remove();
+        return;
+      }
+      if (!done.ghost) {
+        /* Not dragged: a plain press. Add the step in the middle of the canvas. */
+        if (button.contains(document.elementFromPoint(event.clientX, event.clientY))) addStepAt(type, canvas.centreSpot());
+        return;
+      }
+      done.ghost.remove();
+      if (!canvas.contains(event.clientX, event.clientY)) return; // dropped outside the canvas: do nothing
+      const point = canvas.toCanvas(event.clientX, event.clientY);
+      addStepAt(type, { x: Math.round((point.x - YLN.flowCanvas.NODE_WIDTH / 2) / 10) * 10, y: Math.round((point.y - 30) / 10) * 10 });
+    };
+    button.addEventListener('pointerup', (event) => finish(event, false));
+    button.addEventListener('pointercancel', (event) => finish(event, true));
+    /* Pressing Enter or Space on the button also arrives as a "click". */
+    button.addEventListener('click', () => {
+      if (skipClick) return;
+      addStepAt(type, canvas.centreSpot());
+    });
+    return button;
+  }
+
+  /* Add a step to the guide (and optionally place its box on the canvas). */
+  function addStep(type, position) {
+    const step = engine.createStep(type);
+    if (position) step.pos = { x: position.x, y: position.y };
+    /* In the numbered list, the new step goes straight after the one being edited. */
+    const index = flow().steps.findIndex((item) => item.id === selected);
+    if (index >= 0) flow().steps.splice(index + 1, 0, step);
+    else flow().steps.push(step);
+    if (!flow().start) flow().start = step.id;
+    changed();
+    runChecks();
+    return step;
+  }
+
+  function addStepAt(type, position) {
+    const step = addStep(type, position);
+    recordNow();
+    select(step.id);
+  }
+
+  /* Draw the canvas (creating it the first time). */
+  function renderCanvas() {
+    if (!canvasShown()) return;
+    if (!canvas) {
+      canvas = YLN.flowCanvas.create(document.getElementById('canvas-holder'), {
+        getFlow: flow,
+        getProblems: () => problems,
+        getSelected: () => selected,
+        /* A box was chosen ('' = the background was clicked). */
+        onSelect: (id, fromKeyboard) => {
+          if (id === selected) return;
+          select(id, !fromKeyboard);
+        },
+        /* The canvas moved a box, or added or removed an arrow. */
+        onChange: (kind) => {
+          changed();
+          if (kind !== 'nudge') recordNow(); // arrow-key moves are grouped, like typing
+          if (kind === 'connect' || kind === 'disconnect') {
+            runChecks();
+            updateViewBar();
+            renderMain(); // the form may be showing the "go to" menu that just changed
+          }
+        },
+        /* An arrow was dropped on empty space: create a step there and connect to it. */
+        onDropConnection: (drop) => {
+          chooseStepType(
+            (step) => {
+              drop.port.owner[drop.port.property] = step.id;
+              runChecks();
+              select(step.id);
+            },
+            null,
+            drop.position
+          );
+        },
+        onDeleteStep: deleteStep,
+        onView: (zoom) => (document.getElementById('zoom-level').textContent = Math.round(zoom * 100) + '%'),
+      });
+    }
+    document.getElementById('canvas-empty').hidden = flow().steps.length > 0;
+    canvas.render();
+  }
+
+  /* ======================================================================
+     5. THE LIST ON THE LEFT
      ====================================================================== */
 
   function renderAll() {
+    const showCanvas = canvasShown();
+    /* If the selected step has gone (for example after Undo), fall back:
+       the list view always shows a form, the canvas can show none. */
+    const known = selected === 'details' || selected === 'checks' || (selected === 'map' && !showCanvas) || engine.findStep(flow(), selected);
+    if (!known) selected = showCanvas ? '' : 'details';
+    app.classList.toggle('editor-app-canvas', showCanvas);
+    layout.classList.toggle('editor-layout-canvas', showCanvas);
+    document.getElementById('main').classList.toggle('admin-main-wide', showCanvas);
+    sideBox.hidden = showCanvas;
+    canvasArea.hidden = !showCanvas;
     renderStatus();
+    updateViewBar();
+    fitToWindow();
     renderSide();
     renderMain();
+    renderCanvas();
   }
 
-  /* Show a different part of the guide on the right. */
-  function select(view, keepFocus) {
-    selected = view;
+  /* In the canvas view, make the editor exactly fill the window below the
+     site header, so the page itself does not need scrolling and the mouse
+     wheel is free to move around the canvas. (css/admin.css uses the value.) */
+  function fitToWindow() {
+    if (!canvasShown()) return;
+    const top = app.getBoundingClientRect().top + window.scrollY;
+    app.style.setProperty('--editor-height', Math.max(0, window.innerHeight - top - 16) + 'px');
+  }
+
+  /* Show a different part of the guide in the form area.
+     what: 'details', 'checks', 'map', the id of a step, or '' to close the panel. */
+  function select(what, keepFocus) {
+    selected = what;
+    updateViewBar();
     renderSide();
     renderMain();
+    renderCanvas();
+    if (canvasShown() && engine.findStep(flow(), what)) canvas.reveal(what);
     if (!keepFocus) {
       const heading = main.querySelector('h2');
       if (heading) heading.focus({ preventScroll: true });
@@ -248,7 +588,8 @@
 
     /* Top of the list: things about the whole guide */
     side.appendChild(sideButton('details', el('span', { class: 'side-title', text: 'Guide details' })));
-    side.appendChild(sideButton('map', el('span', { class: 'side-title', text: 'Map' })));
+    /* Phones have no canvas, so they get a simple read-only map instead. */
+    if (!wideScreen.matches) side.appendChild(sideButton('map', el('span', { class: 'side-title', text: 'Map' })));
     side.appendChild(
       sideButton('checks', [
         el('span', { class: 'side-title', text: 'Checks' }),
@@ -292,8 +633,9 @@
     side.appendChild(list);
   }
 
-  /* Pop-up asking which kind of step to add. Calls onCreated(step) afterwards. */
-  function chooseStepType(onCreated, onCancel) {
+  /* Pop-up asking which kind of step to add. Calls onCreated(step) afterwards.
+     position (optional) is where to put its box on the canvas. */
+  function chooseStepType(onCreated, onCancel, position) {
     let created = false;
     const dialog = el('dialog', { 'aria-labelledby': 'add-step-title' }, [
       el('h2', { id: 'add-step-title', text: 'What kind of step?' }),
@@ -307,17 +649,11 @@
               type: 'button',
               class: 'type-choice',
               onclick: () => {
-                const step = engine.createStep(type);
-                /* Put the new step straight after the one being edited. */
-                const position = flow().steps.findIndex((item) => item.id === selected);
-                if (position >= 0) flow().steps.splice(position + 1, 0, step);
-                else flow().steps.push(step);
-                if (!flow().start) flow().start = step.id;
+                const step = addStep(type, position);
                 created = true;
                 dialog.close();
-                changed();
-                runChecks();
                 onCreated(step);
+                recordNow();
               },
             },
             [el('strong', { text: engine.STEP_TYPES[type].label }), el('span', { text: engine.STEP_TYPES[type].help })]
@@ -335,12 +671,41 @@
   }
 
   /* ======================================================================
-     4. THE FORMS ON THE RIGHT
+     6. THE FORMS
+     ----------------------------------------------------------------------
+     In the list view the form fills the right of the page. In the canvas
+     view the same form sits in a panel beside the canvas, and the panel
+     closes when nothing is selected.
      ====================================================================== */
 
   function renderMain() {
     clear(main);
+    const showCanvas = canvasShown();
     const step = engine.findStep(flow(), selected);
+    if (showCanvas && !step && selected !== 'details' && selected !== 'checks') selected = '';
+
+    const open = !showCanvas || selected !== '';
+    main.hidden = !open;
+    layout.classList.toggle('editor-layout-panel', showCanvas && open);
+    if (!open) return;
+    if (showCanvas) {
+      main.appendChild(
+        el(
+          'button',
+          {
+            type: 'button',
+            class: 'btn btn-quiet btn-small panel-close',
+            onclick: () => {
+              const id = selected;
+              select('', true);
+              canvas.focus(id); // keyboard users carry on from the box they were editing
+            },
+          },
+          'Close'
+        )
+      );
+    }
+
     if (selected === 'map') renderMap();
     else if (selected === 'checks') renderChecks();
     else if (step) renderStep(step);
@@ -422,6 +787,8 @@
         onChange: (value) => {
           flow().start = value;
           changed();
+          recordNow();
+          renderCanvas();
         },
       })
     );
@@ -483,10 +850,42 @@
       el('div', { class: 'step-head' }, [
         el('div', {}, [heading('Step ' + (index + 1) + ': ' + type.label), el('p', { class: 'field-hint', text: type.help })]),
         el('div', { class: 'step-head-actions' }, [
-          el('button', { type: 'button', class: 'btn btn-quiet btn-small', disabled: index === 0, onclick: () => moveStep(step, -1) }, 'Move up'),
-          el('button', { type: 'button', class: 'btn btn-quiet btn-small', disabled: index === steps.length - 1, onclick: () => moveStep(step, 1) }, 'Move down'),
+          /* The order of the list only matters in the list view. */
+          canvasShown() ? null : el('button', { type: 'button', class: 'btn btn-quiet btn-small', disabled: index === 0, onclick: () => moveStep(step, -1) }, 'Move up'),
+          canvasShown() ? null : el('button', { type: 'button', class: 'btn btn-quiet btn-small', disabled: index === steps.length - 1, onclick: () => moveStep(step, 1) }, 'Move down'),
           el('button', { type: 'button', class: 'btn btn-quiet btn-small btn-quiet-danger', onclick: () => deleteStep(step) }, 'Delete step'),
         ]),
+      ])
+    );
+
+    /* Change the kind of step, or make it the first step visitors see. */
+    const isFirst = flow().start === step.id;
+    main.appendChild(
+      el('div', { class: 'step-settings' }, [
+        selectField({
+          label: 'Kind of step',
+          value: step.type,
+          options: Object.keys(engine.STEP_TYPES).map((name) => ({ value: name, label: engine.STEP_TYPES[name].label })),
+          onChange: (value, menu) => changeType(step, value, menu),
+        }),
+        isFirst ? el('p', { class: 'step-first', text: 'Visitors see this step first.' }) : null,
+        !isFirst && step.type !== 'branch'
+          ? el(
+              'button',
+              {
+                type: 'button',
+                class: 'btn btn-secondary btn-small',
+                onclick: () => {
+                  flow().start = step.id;
+                  changed();
+                  runChecks();
+                  recordNow();
+                  select(step.id, true);
+                },
+              },
+              'Make this the first step'
+            )
+          : null,
       ])
     );
 
@@ -518,13 +917,91 @@
     steps.splice(index, 1);
     steps.splice(index + direction, 0, step);
     changed();
+    recordNow();
     select(step.id, true);
   }
 
+  /* Turn a step into a different kind of step (for example Information -> Question). */
+  async function changeType(step, type, menu) {
+    if (engine.hasTypeSpecificContent(step)) {
+      const ok = await confirm({
+        title: 'Change the kind of step?',
+        message:
+          'The title, the text and the box\'s place on the canvas are kept. Settings that only a ' + engine.STEP_TYPES[step.type].label + ' step has (such as options, rules, document text or links) will be removed.',
+        confirmLabel: 'Change it',
+        danger: true,
+      });
+      if (!ok) {
+        menu.value = step.type; // cancelled: put the menu back
+        return;
+      }
+    }
+    engine.convertStep(step, type);
+    if (type === 'branch' && flow().start === step.id) flow().start = ''; // visitors cannot start on a Branch
+    changed();
+    runChecks();
+    recordNow();
+    select(step.id, true);
+  }
+
+  /* Every arrow that points at a step: [{ step, label }] – "step" is where
+     the arrow starts and "label" is the option or rule it belongs to. */
+  function arrowsInto(step) {
+    const found = [];
+    flow().steps.forEach((other) => {
+      if (other === step) return;
+      engine.ports(other).forEach((port) => {
+        if (port.owner[port.property] === step.id) found.push({ step: other, label: port.label });
+      });
+    });
+    return found;
+  }
+
+  /* Delete a step, after spelling out exactly what will happen to its arrows. */
   async function deleteStep(step) {
+    const number = flow().steps.indexOf(step) + 1;
+    const incoming = arrowsInto(step);
+    const leaving = engine.ports(step).filter((port) => engine.findStep(flow(), port.owner[port.property])).length;
+    const content = [];
+
+    if (incoming.length) {
+      content.push(
+        el('p', {
+          text:
+            incoming.length === 1
+              ? 'One arrow leads to this step. It will be left unconnected, so you will need to connect it to another step:'
+              : incoming.length + ' arrows lead to this step. They will be left unconnected, so you will need to connect each one to another step:',
+        })
+      );
+      const shown = incoming.slice(0, 6);
+      const items = shown.map((arrow) =>
+        el('li', {}, [
+          el('strong', { text: 'Step ' + (flow().steps.indexOf(arrow.step) + 1) }),
+          ' “' + shorten(arrow.step.title || 'Untitled step', 50) + '” – ' + shorten(arrow.label || 'Continue', 40),
+        ])
+      );
+      if (incoming.length > shown.length) items.push(el('li', { text: 'and ' + (incoming.length - shown.length) + ' more' }));
+      content.push(el('ul', {}, items));
+    } else {
+      content.push(el('p', { text: 'No arrows lead to this step, so no other step is affected.' }));
+    }
+    if (leaving) {
+      content.push(
+        el('p', {
+          text:
+            leaving === 1
+              ? 'The arrow leaving this step is removed with it. The step it points to stays where it is.'
+              : 'The ' + leaving + ' arrows leaving this step are removed with it. The steps they point to stay where they are.',
+        })
+      );
+    }
+    if (flow().start === step.id) content.push(el('p', { text: 'This is the first step, so you will also need to choose a new first step.' }));
+    content.push(el('p', { class: 'dialog-note', text: 'Changed your mind afterwards? Click Undo.' }));
+
     const ok = await confirm({
-      title: 'Delete this step?',
-      message: '"' + (step.title || 'Untitled step') + '" will be removed. Any paths that lead to it will need a new destination.',
+      title: 'Delete step ' + number + '?',
+      message: '“' + ((step.title || '').trim() || 'Untitled step') + '” (' + engine.STEP_TYPES[step.type].label + ') and everything written in it will be removed.',
+      content: content,
       confirmLabel: 'Delete step',
       danger: true,
     });
@@ -543,7 +1020,8 @@
     if (flow().start === step.id) flow().start = '';
     changed();
     runChecks();
-    select('details');
+    recordNow();
+    select(canvasShown() ? '' : 'details');
   }
 
   /* Fields every kind of step has */
@@ -620,7 +1098,9 @@
           step.answerType = value;
           changed();
           runChecks();
+          recordNow();
           renderMain();
+          renderCanvas();
         },
       })
     );
@@ -876,7 +1356,7 @@
   }
 
   /* ======================================================================
-     5. FORM-BUILDING HELPERS
+     7. FORM-BUILDING HELPERS
      ====================================================================== */
 
   let fieldNumber = 0;
@@ -986,13 +1466,16 @@
         if (value !== NEW) {
           owner[property] = value;
           changed();
+          recordNow();
+          renderCanvas(); // redraw the arrow straight away
           return;
         }
-        /* Create a step and point this path at it, staying on this form. */
+        /* Create a step and point this path at it, staying on this form.
+           (On the canvas the new box appears beside this one.) */
         chooseStepType(
           (step) => {
             owner[property] = step.id;
-            toast('New step added to the list of steps. Open it there to fill it in.');
+            toast(canvasShown() ? 'New step added. Select its box on the canvas to fill it in.' : 'New step added to the list of steps. Open it there to fill it in.');
             select(currentStep.id, true);
           },
           () => (menu.value = owner[property] || '') // cancelled: put the menu back
@@ -1013,7 +1496,9 @@
     const redraw = (focusLastRow) => {
       changed();
       runChecks();
+      recordNow();
       renderMain();
+      renderCanvas();
       if (focusLastRow) {
         const rows = main.querySelectorAll('.list-row');
         const last = rows[rows.length - 1];

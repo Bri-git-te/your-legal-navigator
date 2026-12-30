@@ -41,7 +41,19 @@
         <div class="editor-bar">
           <div class="editor-bar-title">
             <a class="back-link" href="index.html">&larr; All guides</a>
-            <h1 id="guide-name">Loading…</h1>
+            <!-- The title is a button: click it to edit the title, web address
+                 name and description of the guide. -->
+            <h1 id="guide-name">
+              <button type="button" id="guide-name-button" class="guide-name-button">
+                <span id="guide-name-text">Loading…</span>
+                <span class="guide-name-edit">
+                  <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false">
+                    <path d="M2.5 13.5l.6-3 7.6-7.6 2.4 2.4-7.6 7.6zM9.4 4.2l2.4 2.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+                  </svg>
+                  Edit<span class="sr-only"> guide details</span>
+                </span>
+              </button>
+            </h1>
             <p id="save-status" class="save-status" role="status"></p>
           </div>
           <div class="editor-bar-actions">
@@ -51,13 +63,31 @@
           </div>
         </div>
 
-        <div class="editor-layout">
-          <!-- Left: the list of steps -->
-          <nav class="editor-side" aria-label="Parts of this guide">
+        <!-- Toolbar: switch between the canvas and the list, add steps, undo
+             (admin-editor.js fills this in) -->
+        <div class="view-bar" id="view-bar"></div>
+
+        <div class="editor-layout" id="editor-layout">
+          <!-- LIST VIEW, left: the list of steps -->
+          <nav class="editor-side" id="editor-side" aria-label="Parts of this guide">
             <div id="side-list"></div>
           </nav>
 
-          <!-- Right: the form for whatever is selected on the left -->
+          <!-- CANVAS VIEW: every step as a box you can drag and connect
+               (flow-canvas.js draws inside) -->
+          <div class="canvas-area" id="canvas-area" hidden>
+            <div class="canvas-holder" id="canvas-holder"></div>
+            <p class="canvas-empty" id="canvas-empty" hidden>No steps yet. Use the Add buttons above to create the first one.</p>
+            <div class="canvas-zoom" role="group" aria-label="Zoom">
+              <button type="button" id="zoom-out" class="canvas-zoom-button" aria-label="Zoom out">&minus;</button>
+              <button type="button" id="zoom-level" class="canvas-zoom-button canvas-zoom-level" title="Back to 100%">100%</button>
+              <button type="button" id="zoom-in" class="canvas-zoom-button" aria-label="Zoom in">+</button>
+              <button type="button" id="zoom-fit" class="canvas-zoom-button canvas-zoom-fit" title="Show the whole guide">Fit</button>
+            </div>
+            <p class="canvas-hint" id="canvas-hint">Drag a box to move it. Drag from a dot to connect two steps. Select a box to edit it.</p>
+          </div>
+
+          <!-- The form for whatever is selected (a step, guide details, checks) -->
           <section class="editor-main" id="editor-main" aria-live="off"></section>
         </div>
       </div>
@@ -83,6 +113,7 @@
     <script defer src="../js/admin-common.js"></script>
     <script defer src="../js/flow-runner.js"></script>
     <script defer src="../js/flow-map.js"></script>
+    <script defer src="../js/flow-canvas.js"></script>
     <script defer src="../js/admin-editor.js"></script>
   </body>
 </html>

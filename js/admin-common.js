@@ -102,12 +102,14 @@
 
   /* A pop-up asking the admin to confirm something.
      Returns a promise: true if they confirm, false if they cancel.
-       confirm({ title, message, confirmLabel, danger })                      */
+       confirm({ title, message, confirmLabel, danger, content })
+     content is optional: extra paragraphs or lists shown under the message. */
   function confirm(options) {
     return new Promise((resolve) => {
       const dialog = el('dialog', { 'aria-labelledby': 'confirm-title' }, [
         el('h2', { id: 'confirm-title', text: options.title }),
         el('p', { text: options.message }),
+        el('div', { class: 'dialog-content' }, options.content || []),
         el('div', { class: 'dialog-actions' }, [
           el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => dialog.close('cancel') }, 'Cancel'),
           el(

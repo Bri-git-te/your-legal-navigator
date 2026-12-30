@@ -16,6 +16,9 @@
        ]
      }
 
+   Every step may also have  pos: { x, y }  – where its box sits on the
+   admin's canvas. Visitors never see or use it.
+
    This file knows how to:
      - tidy up a guide that came from the database or a file   (cleanFlow)
      - work out which step comes next                          (nextStepId, resolveStep)
@@ -116,6 +119,12 @@
       type: raw.type,
       title: text(raw.title, 300),
     };
+
+    /* Where the box sits on the admin's canvas (optional). */
+    if (raw.pos && isFinite(Number(raw.pos.x)) && isFinite(Number(raw.pos.y))) {
+      const tidy = (value) => Math.max(-50000, Math.min(50000, Math.round(Number(value))));
+      step.pos = { x: tidy(raw.pos.x), y: tidy(raw.pos.y) };
+    }
 
     if (raw.type !== 'branch') step.body = text(raw.body, 10000);
 
@@ -274,19 +283,37 @@
     return step;
   }
 
-  /* Every arrow leaving a step: [{ to, label }]. Used by the map and the checks. */
-  function outgoing(step) {
-    if (step.type === 'info' || step.type === 'document') return [{ to: step.next, label: '' }];
+  /* Every place an arrow can START from on a step ("ports").
+     Each one is { owner, property, label }: the id of the step it leads to
+     is stored in owner[property]. For example a choice question has one
+     port per option, and the option itself is the owner.
+       info / document        one port   (step.next)
+       question (choice)      one per option
+       question (other)       one port   (step.next)
+       branch                 one per rule, plus "otherwise"
+       outcome                none – it is the end                          */
+  function ports(step) {
+    if (step.type === 'info') return [{ owner: step, property: 'next', label: 'Continue' }];
+    if (step.type === 'document') return [{ owner: step, property: 'next', label: 'After the document' }];
     if (step.type === 'question') {
-      if (step.answerType === 'choice') return step.options.map((option) => ({ to: option.next, label: option.label }));
-      return [{ to: step.next, label: '' }];
+      if (step.answerType === 'choice') return step.options.map((option) => ({ owner: option, property: 'next', label: option.label }));
+      return [{ owner: step, property: 'next', label: 'After the answer' }];
     }
     if (step.type === 'branch') {
       return step.rules
-        .map((rule) => ({ to: rule.next, label: rule.answerKey + ' ' + OPERATORS[rule.op] + ' ' + rule.value }))
-        .concat([{ to: step.otherwise, label: 'otherwise' }]);
+        .map((rule) => ({ owner: rule, property: 'next', label: rule.answerKey + ' ' + OPERATORS[rule.op] + ' ' + rule.value }))
+        .concat([{ owner: step, property: 'otherwise', label: 'otherwise' }]);
     }
     return [];
+  }
+
+  /* Every arrow leaving a step: [{ to, label }]. Used by the map and the checks. */
+  function outgoing(step) {
+    return ports(step).map((port) => ({
+      to: port.owner[port.property],
+      /* single-path steps have no label on the simple map */
+      label: step.type === 'branch' || (step.type === 'question' && step.answerType === 'choice') ? port.label : '',
+    }));
   }
 
   /* Every answer a guide collects: [{ key, label, type, options, stepId }].
@@ -461,6 +488,37 @@
     return { label: label || '', value: randomId(), next: '' };
   }
 
+  /* Change a step into a different kind of step, in place.
+     Kept: its id (so arrows pointing AT it still work), title, text, position
+     and, where the new kind has room for them, the arrows leaving it.
+     Lost: settings only the old kind had (options, rules, document text…). */
+  function convertStep(step, newType) {
+    if (!STEP_TYPES[newType] || step.type === newType) return step;
+    const targets = ports(step)
+      .map((port) => port.owner[port.property])
+      .filter(Boolean);
+    const fresh = createStep(newType);
+    fresh.id = step.id;
+    fresh.title = step.title;
+    if (newType !== 'branch') fresh.body = step.body || '';
+    if (step.pos) fresh.pos = step.pos;
+    ports(fresh).forEach((port, index) => {
+      port.owner[port.property] = targets[index] || '';
+    });
+    /* Empty the old step and refill it, so anything holding on to it stays valid. */
+    Object.keys(step).forEach((key) => delete step[key]);
+    return Object.assign(step, fresh);
+  }
+
+  /* Does this step hold settings that convertStep would throw away? */
+  function hasTypeSpecificContent(step) {
+    if (step.type === 'question') return !!(step.hint || step.answerKey || step.answerType !== 'choice' || step.options.some((option) => option.label && option.label !== 'Yes' && option.label !== 'No'));
+    if (step.type === 'branch') return step.rules.length > 0;
+    if (step.type === 'document') return !!(step.template || step.fields.length || step.documentTitle);
+    if (step.type === 'outcome') return step.links.length > 0;
+    return false;
+  }
+
   /* A brand-new guide with two starter steps, so the editor is never empty. */
   function createFlow() {
     const first = createStep('info');
@@ -488,10 +546,13 @@
     ruleMatches,
     nextStepId,
     resolveStep,
+    ports,
     outgoing,
     answerDefinitions,
     validateFlow,
     createStep,
+    convertStep,
+    hasTypeSpecificContent,
     newOption,
     createFlow,
     keyFromText,
