@@ -17,8 +17,8 @@
 
 window.YLN_CONFIG = {
   // Example: 'https://abcdefghijklm.supabase.co'
-  supabaseUrl: '',
+  supabaseUrl: 'https://edxmhiyyodavfaucotvh.supabase.co',
 
   // Example: 'sb_publishable_xxxxxxxxxxxxxxxxxxxxxxxx'
-  supabaseKey: '',
+  supabaseKey: 'sb_publishable_iagKO3zJytHnEupijOzK3Q_hjltIkWK',
 };

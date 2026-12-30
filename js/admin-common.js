@@ -5,6 +5,8 @@
      YLN.admin.start(options)   checks who is signed in, then shows the page
      YLN.admin.confirm(options) a "are you sure?" pop-up
      YLN.admin.toast(message)   a short message at the bottom of the screen
+     YLN.admin.sourceNotice(flow)  a short summary of a guide's sources,
+                                   shown in the "Publish?" pop-up
 
    REMINDER: hiding the page from people who are not signed in is only for
    convenience. The real lock is in the database (supabase/schema.sql).
@@ -102,20 +104,32 @@
 
   /* A pop-up asking the admin to confirm something.
      Returns a promise: true if they confirm, false if they cancel.
-       confirm({ title, message, confirmLabel, danger })                      */
+       confirm({ title, message, confirmLabel, danger, content })
+     content is optional: extra paragraphs or lists shown under the message. */
   function confirm(options) {
     return new Promise((resolve) => {
+      const okButton = el(
+        'button',
+        { type: 'button', class: 'btn ' + (options.danger ? 'btn-danger' : 'btn-primary'), onclick: () => dialog.close('ok') },
+        options.confirmLabel || 'OK'
+      );
+      /* options.mustTick = the text of a box that has to be ticked before
+         the main button can be pressed (used for the publishing sign-off). */
+      let tick = null;
+      if (options.mustTick) {
+        const box = el('input', { type: 'checkbox', id: 'confirm-tick' });
+        okButton.disabled = true;
+        box.addEventListener('change', () => {
+          okButton.disabled = !box.checked;
+        });
+        tick = el('label', { class: 'check dialog-tick' }, [box, el('span', { text: options.mustTick })]);
+      }
       const dialog = el('dialog', { 'aria-labelledby': 'confirm-title' }, [
         el('h2', { id: 'confirm-title', text: options.title }),
         el('p', { text: options.message }),
-        el('div', { class: 'dialog-actions' }, [
-          el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => dialog.close('cancel') }, 'Cancel'),
-          el(
-            'button',
-            { type: 'button', class: 'btn ' + (options.danger ? 'btn-danger' : 'btn-primary'), onclick: () => dialog.close('ok') },
-            options.confirmLabel || 'OK'
-          ),
-        ]),
+        el('div', { class: 'dialog-content' }, options.content || []),
+        tick,
+        el('div', { class: 'dialog-actions' }, [el('button', { type: 'button', class: 'btn btn-secondary', onclick: () => dialog.close('cancel') }, 'Cancel'), okButton]),
       ]);
       dialog.addEventListener('close', () => {
         const confirmed = dialog.returnValue === 'ok';
@@ -142,5 +156,25 @@
     toastTimer = setTimeout(() => (box.className = 'toast'), type === 'error' ? 8000 : 4000);
   }
 
-  YLN.admin = { start: start, confirm: confirm, toast: toast };
+  /* The sentence a person agrees to when they publish. Their agreement is
+     recorded in the history together with their account and the time. */
+  const SIGN_OFF = 'I have checked this guide against its sources and I am happy for it to be published.';
+
+  /* A short summary of how well a guide is backed by sources. */
+  function sourceNotice(flow) {
+    const summary = YLN.engine.sourceSummary(flow);
+    const count = (number, one, many) => number + ' ' + (number === 1 ? one : many);
+    const points = [];
+    if (summary.missing.length) points.push(count(summary.missing.length, 'step has', 'steps have') + ' no source.');
+    if (summary.unmatched.length) points.push(count(summary.unmatched.length, 'source', 'sources') + ' added by the AI could not be matched to the page.');
+    if (summary.unchecked.length) points.push(count(summary.unchecked.length, 'source has', 'sources have') + ' not been ticked as checked.');
+    if (!points.length) return el('p', { class: 'notice notice-success source-notice', text: 'Every step has a source, and every source is ticked as checked.' });
+    return el('div', { class: 'notice source-notice' }, [
+      el('strong', { text: 'Before you publish:' }),
+      el('ul', {}, points.map((point) => el('li', { text: point }))),
+      el('p', { text: 'You can still publish. Open Checks in the editor to see which steps these are.' }),
+    ]);
+  }
+
+  YLN.admin = { start: start, confirm: confirm, toast: toast, sourceNotice: sourceNotice, SIGN_OFF: SIGN_OFF };
 })();

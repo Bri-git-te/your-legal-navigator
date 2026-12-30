@@ -13,6 +13,9 @@
 --   admins            who is allowed to manage guides
 --   flows             every guide being worked on (drafts) – admins only
 --   published_flows   copies that visitors can see        – everyone can read
+--   flow_history      who created, saved, published, unpublished or deleted
+--                     each guide, and when – admins can read it, and NOBODY
+--                     can change or delete it through the website
 --
 -- HOW THE SECURITY WORKS ("Row Level Security", RLS)
 --   The website talks to this database directly from the visitor's browser,
@@ -23,6 +26,8 @@
 --     signed-in admins          can read and change flows and published_flows
 --     nobody (via the website)  can change the admins list – that is done
 --                               only here, in the SQL Editor (see the end)
+--     nobody (via the website)  can write to, edit or delete the history –
+--                               the database writes it by itself
 -- ============================================================================
 
 
@@ -66,6 +71,32 @@ revoke all on function private.is_admin() from public;
 grant usage on schema private to authenticated;
 grant execute on function private.is_admin() to authenticated;
 
+-- Another helper: "what is the email address of the person making this
+-- request?" The history uses it, so that the name written in the log comes
+-- from the sign-in itself and can never be typed in by the website.
+create or replace function private.current_actor()
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case
+    when (select auth.uid()) is null
+      -- No signed-in person: the change was made straight in the database
+      -- (for example in the Supabase SQL Editor).
+      then 'Directly in the database (' || session_user || ')'
+    else coalesce(
+      (select u.email::text from auth.users u where u.id = (select auth.uid())),
+      (select a.email from public.admins a where a.user_id = (select auth.uid())),
+      'Unknown account ' || (select auth.uid())::text
+    )
+  end;
+$$;
+
+revoke all on function private.current_actor() from public;
+grant execute on function private.current_actor() to authenticated;
+
 
 -- 2. DRAFT GUIDES (admins only) ----------------------------------------------
 
@@ -85,6 +116,21 @@ create table if not exists public.flows (
   constraint flows_definition_is_object check (jsonb_typeof(definition) = 'object'),
   constraint flows_definition_size check (pg_column_size(definition) < 1000000)
 );
+
+-- Columns added later ("if not exists" makes this safe to run again).
+alter table public.flows add column if not exists created_at       timestamptz;
+alter table public.flows add column if not exists created_by       uuid;
+alter table public.flows add column if not exists created_by_email text;   -- who first created the guide
+alter table public.flows add column if not exists updated_by_email text;   -- who saved it last
+-- Two "letterbox" columns. When the website saves a guide it may drop a
+-- short note here (for example "Restored version 3") and say whether the
+-- change includes text suggested by the AI assistant. The database copies
+-- them into the history and then empties them again.
+alter table public.flows add column if not exists change_note text    not null default '';
+alter table public.flows add column if not exists change_ai   boolean not null default false;
+
+alter table public.flows drop constraint if exists flows_change_note_length;
+alter table public.flows add  constraint flows_change_note_length check (char_length(change_note) <= 500);
 
 alter table public.flows enable row level security;
 
@@ -113,23 +159,8 @@ create policy "Admins can delete drafts"
   to authenticated
   using ((select private.is_admin()));
 
--- Record when a draft was last changed, and by whom, automatically.
-create or replace function private.stamp_flow()
-returns trigger
-language plpgsql
-set search_path = ''
-as $$
-begin
-  new.updated_at := now();
-  new.updated_by := (select auth.uid());
-  return new;
-end;
-$$;
-
-drop trigger if exists stamp_flow on public.flows;
-create trigger stamp_flow
-  before insert or update on public.flows
-  for each row execute function private.stamp_flow();
+-- (The trigger that stamps each change with the date and the person is in
+-- section 4, together with the rest of the history.)
 
 
 -- 3. PUBLISHED GUIDES (everyone can read) ------------------------------------
@@ -171,11 +202,65 @@ create policy "Admins can unpublish"
   using ((select private.is_admin()));
 
 
+-- Visitors must never receive the admin-only parts of a guide: the sources
+-- behind each step and the briefing for the AI assistant. This helper returns
+-- a copy of a guide with those parts removed.
+create or replace function private.public_definition(def jsonb)
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select case
+    when jsonb_typeof(def -> 'steps') = 'array' then
+      (def - 'briefing') || jsonb_build_object(
+        'steps',
+        coalesce(
+          (select jsonb_agg((item.step - 'sources') - 'noSource' order by item.position)
+             from jsonb_array_elements(def -> 'steps') with ordinality as item(step, position)),
+          '[]'::jsonb
+        )
+      )
+    else def - 'briefing'
+  end;
+$$;
+
+revoke all on function private.public_definition(jsonb) from public;
+grant execute on function private.public_definition(jsonb) to authenticated;
+
+-- Whatever is written to the public table, by whatever route, is stripped
+-- of the admin-only parts first.
+create or replace function private.strip_published()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.definition := private.public_definition(new.definition);
+  return new;
+end;
+$$;
+
+drop trigger if exists strip_published on public.published_flows;
+create trigger strip_published
+  before insert or update on public.published_flows
+  for each row execute function private.strip_published();
+
+
 -- The "Publish" button calls this. It copies the saved draft into the public
 -- table in one step. "security invoker" means it runs with the caller's own
 -- permissions, so the rules above still apply: a non-admin cannot read the
 -- draft, and so cannot publish anything.
-create or replace function public.publish_flow(p_flow_id uuid)
+--   p_sources_confirmed  the person ticked "I have checked this guide
+--                        against its sources" – recorded in the history
+--   p_note               an optional note for the history
+drop function if exists public.publish_flow(uuid);   -- the older, one-value version
+
+create or replace function public.publish_flow(
+  p_flow_id           uuid,
+  p_sources_confirmed boolean default false,
+  p_note              text    default ''
+)
 returns void
 language plpgsql
 security invoker
@@ -190,6 +275,11 @@ begin
       using errcode = '42501';
   end if;
 
+  -- Pass the sign-off and the note to the history (section 4). They last
+  -- only until this one request has finished.
+  perform set_config('yln.sources_confirmed', case when p_sources_confirmed then 'yes' else 'no' end, true);
+  perform set_config('yln.publish_note', left(coalesce(p_note, ''), 500), true);
+
   insert into public.published_flows (flow_id, slug, title, summary, definition, published_at)
   values (draft.id, draft.slug, draft.title, draft.summary, draft.definition, now())
   on conflict (flow_id) do update
@@ -201,25 +291,245 @@ begin
 end;
 $$;
 
-revoke all on function public.publish_flow(uuid) from public, anon;
-grant execute on function public.publish_flow(uuid) to authenticated;
+revoke all on function public.publish_flow(uuid, boolean, text) from public, anon;
+grant execute on function public.publish_flow(uuid, boolean, text) to authenticated;
 
 
--- 4. PERMISSIONS -------------------------------------------------------------
+-- 4. HISTORY (who did what, and when) ----------------------------------------
+-- Every time a guide is created, saved, published, unpublished or deleted,
+-- the database adds one line here with a full copy of the guide as it was
+-- at that moment. The lines are written by the database itself ("triggers"),
+-- never by the website, so they cannot be faked or skipped from a browser.
+
+create table if not exists public.flow_history (
+  id                bigint generated always as identity primary key,
+  flow_id           uuid not null,     -- deliberately NOT linked to flows: the
+                                       -- history must survive a deleted guide
+  action            text not null,
+  version           integer,           -- which version of the draft this is about
+  slug              text,
+  title             text,
+  summary           text,
+  definition        jsonb,             -- the whole guide at that moment
+  actor_id          uuid,              -- the account that did it
+  actor_email       text,              -- ... and its email address at the time
+  happened_at       timestamptz not null default now(),
+  note              text not null default '',
+  ai_assisted       boolean not null default false,   -- includes text suggested by the AI assistant
+  sources_confirmed boolean,                          -- publishing only: the sign-off
+
+  constraint flow_history_action check
+    (action in ('baseline', 'created', 'saved', 'published', 'unpublished', 'deleted'))
+);
+
+create index if not exists flow_history_by_guide on public.flow_history (flow_id, id desc);
+
+alter table public.flow_history enable row level security;
+
+-- Admins can READ the history. There are deliberately no rules that allow
+-- anyone to insert, update or delete.
+drop policy if exists "Admins can read the history" on public.flow_history;
+create policy "Admins can read the history"
+  on public.flow_history for select
+  to authenticated
+  using ((select private.is_admin()));
+
+-- A second lock: even an account that somehow had permission is refused.
+create or replace function private.refuse_history_change()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  raise exception 'The history cannot be changed or deleted.' using errcode = '42501';
+end;
+$$;
+
+drop trigger if exists history_is_permanent on public.flow_history;
+create trigger history_is_permanent
+  before update or delete on public.flow_history
+  for each row execute function private.refuse_history_change();
+
+drop trigger if exists history_cannot_be_emptied on public.flow_history;
+create trigger history_cannot_be_emptied
+  before truncate on public.flow_history
+  for each statement execute function private.refuse_history_change();
+
+
+-- When a draft is created or saved: stamp it with the date and the person,
+-- and add a line to the history if anything actually changed.
+-- "security definer" lets this one function write to the history table,
+-- which the website itself is not allowed to do.
+create or replace function private.stamp_flow()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  who_id       uuid := (select auth.uid());
+  who          text := private.current_actor();
+  next_version integer;
+begin
+  new.updated_at       := now();
+  new.updated_by       := who_id;
+  new.updated_by_email := who;
+
+  if tg_op = 'INSERT' then
+    new.created_at       := now();
+    new.created_by       := who_id;
+    new.created_by_email := who;
+  else
+    -- "Who created it" can never be changed afterwards.
+    new.created_at       := old.created_at;
+    new.created_by       := old.created_by;
+    new.created_by_email := old.created_by_email;
+  end if;
+
+  if tg_op = 'INSERT'
+     or (new.slug, new.title, new.summary, new.definition)
+        is distinct from (old.slug, old.title, old.summary, old.definition) then
+    -- One at a time per guide, so two people saving at once get versions 4 and 5, not 4 and 4.
+    perform pg_advisory_xact_lock(hashtextextended(new.id::text, 0));
+    select coalesce(max(version), 0) + 1 into next_version
+      from public.flow_history where flow_id = new.id;
+
+    insert into public.flow_history
+      (flow_id, action, version, slug, title, summary, definition, actor_id, actor_email, note, ai_assisted)
+    values
+      (new.id, case when tg_op = 'INSERT' then 'created' else 'saved' end, next_version,
+       new.slug, new.title, new.summary, new.definition, who_id, who,
+       coalesce(new.change_note, ''), coalesce(new.change_ai, false));
+  end if;
+
+  -- Empty the "letterbox" columns again.
+  new.change_note := '';
+  new.change_ai   := false;
+  return new;
+end;
+$$;
+
+drop trigger if exists stamp_flow on public.flows;
+create trigger stamp_flow
+  before insert or update on public.flows
+  for each row execute function private.stamp_flow();
+
+
+-- When a guide is deleted: keep a last copy in the history.
+create or replace function private.log_flow_deleted()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  insert into public.flow_history
+    (flow_id, action, version, slug, title, summary, definition, actor_id, actor_email)
+  values
+    (old.id, 'deleted',
+     (select max(version) from public.flow_history where flow_id = old.id),
+     old.slug, old.title, old.summary, old.definition,
+     (select auth.uid()), private.current_actor());
+  return old;
+end;
+$$;
+
+drop trigger if exists log_flow_deleted on public.flows;
+create trigger log_flow_deleted
+  after delete on public.flows
+  for each row execute function private.log_flow_deleted();
+
+
+-- When a guide is published or unpublished: add a line saying who did it.
+-- For "published" the copy kept is exactly what visitors were given, and
+-- "version" says which saved version of the draft it came from.
+create or replace function private.log_published()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  draft_version integer;
+begin
+  if tg_op = 'DELETE' then
+    insert into public.flow_history
+      (flow_id, action, version, slug, title, summary, definition, actor_id, actor_email)
+    values
+      (old.flow_id, 'unpublished',
+       (select max(version) from public.flow_history where flow_id = old.flow_id),
+       old.slug, old.title, old.summary, old.definition,
+       (select auth.uid()), private.current_actor());
+    return old;
+  end if;
+
+  -- Which saved version is this? (Only if it really is the current draft.)
+  select (select max(h.version) from public.flow_history h where h.flow_id = f.id)
+    into draft_version
+    from public.flows f
+   where f.id = new.flow_id
+     and (f.slug, f.title, f.summary) = (new.slug, new.title, new.summary)
+     and private.public_definition(f.definition) = new.definition;
+
+  insert into public.flow_history
+    (flow_id, action, version, slug, title, summary, definition, actor_id, actor_email, note, sources_confirmed)
+  values
+    (new.flow_id, 'published', draft_version,
+     new.slug, new.title, new.summary, new.definition,
+     (select auth.uid()), private.current_actor(),
+     coalesce(current_setting('yln.publish_note', true), ''),
+     coalesce(current_setting('yln.sources_confirmed', true), '') = 'yes');
+  return new;
+end;
+$$;
+
+drop trigger if exists log_published on public.published_flows;
+create trigger log_published
+  after insert or update or delete on public.published_flows
+  for each row execute function private.log_published();
+
+
+-- Guides that already existed before the history was switched on get one
+-- starting line each, so that later changes have something to compare with.
+insert into public.flow_history (flow_id, action, version, slug, title, summary, definition, actor_id, actor_email, happened_at, note)
+select f.id, 'baseline', 1, f.slug, f.title, f.summary, f.definition, f.updated_by,
+       (select a.email from public.admins a where a.user_id = f.updated_by),
+       f.updated_at,
+       'The guide as it was when the history was switched on. Earlier changes were not recorded.'
+  from public.flows f
+ where not exists (select 1 from public.flow_history h where h.flow_id = f.id);
+
+insert into public.flow_history (flow_id, action, version, slug, title, summary, definition, happened_at, note)
+select p.flow_id, 'published', null, p.slug, p.title, p.summary, p.definition, p.published_at,
+       'Published before the history was switched on. Who published it was not recorded.'
+  from public.published_flows p
+ where not exists (select 1 from public.flow_history h where h.flow_id = p.flow_id and h.action = 'published');
+
+-- Tidy the copies that are already public (removes any admin-only parts).
+alter table public.published_flows disable trigger log_published;
+update public.published_flows
+   set definition = private.public_definition(definition)
+ where definition is distinct from private.public_definition(definition);
+alter table public.published_flows enable trigger log_published;
+
+
+-- 5. PERMISSIONS -------------------------------------------------------------
 -- Row Level Security decides WHICH ROWS someone can touch. These "grants"
 -- decide which TABLES each kind of visitor can touch at all. We give the
 -- minimum needed.
 
-revoke all on public.admins, public.flows, public.published_flows from anon, authenticated;
+revoke all on public.admins, public.flows, public.published_flows, public.flow_history from anon, authenticated;
+revoke all on sequence public.flow_history_id_seq from anon, authenticated;
 
 grant select                         on public.published_flows to anon;
 grant select                         on public.admins          to authenticated;
 grant select, insert, update, delete on public.flows           to authenticated;
 grant select, insert, update, delete on public.published_flows to authenticated;
+grant select                         on public.flow_history    to authenticated;   -- read only
 
 
 -- ============================================================================
--- 5. MAKE SOMEONE AN ADMIN  (run separately, when you need it)
+-- 6. MAKE SOMEONE AN ADMIN  (run separately, when you need it)
 --
 --   First create the person's login in the dashboard:
 --     Authentication > Users > "Add user" > "Create new user"
@@ -235,4 +545,8 @@ grant select, insert, update, delete on public.published_flows to authenticated;
 --   To see who the admins are:
 --
 --     select email, added_at from public.admins;
+--
+--   IMPORTANT for the history: give every person their OWN login. The
+--   history records which account made each change, so a shared login
+--   cannot show which person it was.
 -- ============================================================================
