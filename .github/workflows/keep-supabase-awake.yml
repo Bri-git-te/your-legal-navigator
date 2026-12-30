@@ -1,0 +1,59 @@
+# ============================================================================
+# keep-supabase-awake.yml
+#
+# WHAT THIS DOES
+#   Once a day, GitHub asks your database for one tiny piece of public
+#   information (the name of one published guide). Free Supabase projects are
+#   paused after about a week without activity; this small daily visit is
+#   meant to stop that happening on a quiet week.
+#
+# DO I NEED TO DO ANYTHING?
+#   No. It reads the database address from js/config.js. While that file is
+#   still empty (demo mode) it simply does nothing.
+#
+# GOOD TO KNOW
+#   - It is free: it uses a few seconds of GitHub's free allowance per day.
+#   - It uses only the PUBLIC key that is already in js/config.js.
+#   - GitHub switches off scheduled jobs if a repository has had no changes
+#     for 60 days. GitHub emails you first; one click re-enables it.
+#   - To run it by hand: GitHub > Actions > "Keep Supabase awake" > Run workflow.
+# ============================================================================
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: '17 6 * * *' # every day at 06:17 UTC
+  workflow_dispatch: # also allows running it by hand
+
+permissions:
+  contents: read # this job may only READ the repository
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Get the site files
+        uses: actions/checkout@v4
+
+      - name: Ask the database for one published guide
+        run: |
+          # Read the two values out of js/config.js
+          URL=$(sed -n "s/^[[:space:]]*supabaseUrl:[[:space:]]*'\([^']*\)'.*/\1/p" js/config.js | head -n 1)
+          KEY=$(sed -n "s/^[[:space:]]*supabaseKey:[[:space:]]*'\([^']*\)'.*/\1/p" js/config.js | head -n 1)
+
+          if [ -z "$URL" ] || [ -z "$KEY" ]; then
+            echo "No database is connected yet (js/config.js is empty). Nothing to do."
+            exit 0
+          fi
+
+          # Only ever talk to a Supabase address
+          case "$URL" in
+            https://*.supabase.co) ;;
+            *) echo "The address in js/config.js does not look like a Supabase address. Stopping."; exit 1 ;;
+          esac
+
+          curl --fail --silent --show-error --max-time 30 \
+            -H "apikey: $KEY" \
+            "${URL%/}/rest/v1/published_flows?select=slug&limit=1" > /dev/null
+          echo "The database answered."

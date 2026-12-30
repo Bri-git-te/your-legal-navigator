@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Your Legal Navigator – step-by-step legal guides for the UK</title>
+    <meta name="description" content="Free step-by-step guides that help you understand your options with common legal problems in the UK." />
+    <!-- SECURITY: this line tells the browser to load scripts, styles and fonts
+         ONLY from this website, and to talk only to this site and Supabase.
+         If you ever add an outside script or font, it will be blocked until
+         you add its address here. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; base-uri 'self'; form-action 'self'; object-src 'none'" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="fonts/public-sans.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="css/base.css" />
+    <link rel="stylesheet" href="css/site.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+
+    <header class="site-header">
+      <div class="wrap">
+        <a class="site-name" href="index.html">Your Legal Navigator</a>
+        <nav class="site-nav" aria-label="Main">
+          <a href="index.html" aria-current="page">Guides</a>
+          <a href="privacy.html">Privacy</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <div class="wrap wrap-narrow">
+        <section class="intro">
+          <h1>Step-by-step help with legal problems in the UK</h1>
+          <p>Answer a few plain-English questions and we will show you where you stand, what to do next, and where to find official help.</p>
+        </section>
+
+        <section aria-labelledby="guides-title">
+          <h2 class="section-title" id="guides-title">Guides</h2>
+
+          <!-- home.js replaces this with the list of published guides -->
+          <div id="guide-list" aria-live="polite">
+            <div class="skeleton"></div>
+            <div class="skeleton"></div>
+          </div>
+        </section>
+
+        <p class="notice home-notice">
+          <strong>Please note:</strong> these guides give general information. They are not legal advice and cannot cover every situation. Your answers stay in your own browser.
+        </p>
+      </div>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap">
+        <p>General information only, not legal advice. Always check official sources or speak to an adviser about your own situation.</p>
+        <nav aria-label="Footer">
+          <a href="privacy.html">Privacy</a>
+          <a href="admin/index.html" rel="nofollow">Admin</a>
+        </nav>
+      </div>
+    </footer>
+
+    <!-- Scripts. "defer" means: load in this order, run after the page is ready. -->
+    <script defer src="js/config.js"></script>
+    <script defer src="data/sample-flows.js"></script>
+    <script defer src="js/util.js"></script>
+    <script defer src="js/store.js"></script>
+    <script defer src="js/home.js"></script>
+  </body>
+</html>

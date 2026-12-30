@@ -1,0 +1,797 @@
+/* ==========================================================================
+   admin.css  –  styles for the ADMIN pages only
+                 (admin/index.html and admin/editor.html)
+
+   Needs base.css first. site.css is loaded too, because the Preview window
+   shows a guide exactly as visitors see it.
+
+   Sections:
+     1. Shared admin pieces   (header tag, banner, badges, toast)
+     2. Sign-in form
+     3. List of guides
+     4. Editor: top bar and layout
+     5. Editor: list on the left
+     6. Editor: forms on the right
+     7. Editor: map, checks, preview
+   ========================================================================== */
+
+/* 1. SHARED ADMIN PIECES ---------------------------------------------------- */
+.admin-main {
+  padding-block: var(--space-6) var(--space-16);
+}
+
+.admin-tag {
+  margin-left: var(--space-2);
+  padding: 0.1em 0.5em;
+  background: var(--color-primary);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-inverse);
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+
+.admin-nav {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.admin-user {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.demo-banner {
+  margin-bottom: var(--space-6);
+}
+
+/* Small coloured status labels */
+.badge {
+  display: inline-block;
+  padding: 0.15em 0.6em;
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.badge-draft {
+  background: var(--color-surface-offset);
+  color: var(--color-text-muted);
+}
+
+.badge-live {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.badge-changed {
+  background: var(--color-notice-bg);
+  color: var(--color-notice-text);
+}
+
+.badge-error {
+  background: var(--color-error-soft);
+  color: var(--color-error);
+}
+
+.btn-quiet-danger,
+.btn-quiet-danger:hover {
+  color: var(--color-error);
+}
+
+.btn-quiet-danger:hover {
+  background: var(--color-error-soft);
+}
+
+/* Short message at the bottom of the screen */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: var(--space-6);
+  z-index: 20;
+  width: max-content;
+  max-width: calc(100vw - 2rem);
+  padding: var(--space-3) var(--space-5);
+  background: var(--color-text);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  color: var(--color-text-inverse);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 1rem);
+  transition: opacity var(--transition), transform var(--transition);
+}
+
+.toast-show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.toast-error {
+  background: var(--color-error);
+}
+
+/* 2. SIGN-IN FORM ----------------------------------------------------------- */
+.login-card {
+  max-width: 26rem;
+  margin: var(--space-10) auto;
+  padding: var(--space-8);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.login-card h1 {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+}
+
+.login-card form {
+  margin-top: var(--space-5);
+}
+
+.login-card .notice {
+  margin-bottom: var(--space-5);
+}
+
+.login-actions {
+  margin-top: var(--space-6);
+}
+
+/* 3. LIST OF GUIDES --------------------------------------------------------- */
+.admin-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-6);
+}
+
+.admin-title-row h1 {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 600;
+}
+
+.admin-title-actions,
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.empty-actions {
+  justify-content: center;
+}
+
+.admin-list {
+  list-style: none;
+}
+
+.admin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-8);
+  padding: var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.admin-row + .admin-row {
+  margin-top: var(--space-3);
+}
+
+.admin-row-main {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.admin-row h2 {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.admin-row h2 a {
+  text-decoration: none;
+}
+
+.admin-row h2 a:hover {
+  text-decoration: underline;
+}
+
+.admin-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.admin-row-summary {
+  max-width: 62ch;
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.admin-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+}
+
+/* 4. EDITOR: TOP BAR AND LAYOUT --------------------------------------------- */
+.editor-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-6);
+  margin-inline: calc(var(--space-5) * -1);
+  padding: var(--space-3) var(--space-5);
+  background: var(--color-bg);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.editor-bar-title {
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.editor-bar h1 {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.save-status {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.save-status-unsaved {
+  color: var(--color-notice-text);
+  font-weight: 700;
+}
+
+.editor-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.editor-layout {
+  display: grid;
+  gap: var(--space-6);
+  margin-top: var(--space-6);
+}
+
+/* On phones the list of steps scrolls inside its own box, so the form
+   underneath is easy to reach */
+@media (max-width: 55.99rem) {
+  .editor-side {
+    max-height: 22rem;
+    overflow-y: auto;
+  }
+}
+
+/* Side by side on wider screens */
+@media (min-width: 56rem) {
+  .editor-layout {
+    grid-template-columns: 19rem minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .editor-side {
+    position: sticky;
+    top: 6.5rem;
+    max-height: calc(100dvh - 7.5rem);
+    overflow-y: auto;
+  }
+}
+
+/* 5. EDITOR: LIST ON THE LEFT ----------------------------------------------- */
+.editor-side {
+  padding: var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.side-heading {
+  margin: var(--space-4) var(--space-2) var(--space-1);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.side-steps {
+  list-style: none;
+}
+
+.side-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 2.75rem;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  line-height: 1.3;
+  text-align: left;
+  transition: background var(--transition);
+}
+
+.side-item:hover {
+  background: var(--color-bg);
+}
+
+.side-item[aria-current='true'] {
+  background: var(--color-primary-soft);
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+.side-number {
+  flex: none;
+  min-width: 1.5rem;
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.side-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.side-title {
+  flex: 1;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.side-type {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.side-type-branch {
+  font-style: italic;
+}
+
+/* "!" marker for steps with something to fix */
+.side-flag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 50%;
+  font-size: var(--text-xs);
+  font-weight: 800;
+}
+
+.side-flag-error {
+  background: var(--color-error);
+  color: var(--color-text-inverse);
+}
+
+.side-flag-warning {
+  background: var(--color-notice-border);
+  color: var(--color-notice-text);
+}
+
+.side-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin: var(--space-4) var(--space-2) var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.side-heading-row .side-heading {
+  margin: 0;
+}
+
+/* 6. EDITOR: FORMS ON THE RIGHT --------------------------------------------- */
+.editor-main {
+  min-width: 0;
+  padding: var(--space-6) var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+@media (min-width: 40rem) {
+  .editor-main {
+    padding: var(--space-8);
+  }
+}
+
+.editor-heading {
+  font-family: var(--font-display);
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
+.editor-heading:focus {
+  outline: none;
+}
+
+.editor-main > .field,
+.editor-main > .editor-heading + .field-hint {
+  max-width: 44rem;
+}
+
+.editor-main > .field:first-of-type,
+.editor-main > .editor-heading + .field {
+  margin-top: var(--space-5);
+}
+
+.step-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.step-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.step-problems {
+  margin-top: var(--space-4);
+}
+
+.step-problems ul {
+  margin-top: var(--space-2);
+  padding-left: var(--space-5);
+}
+
+.step-form {
+  max-width: 44rem;
+  margin-top: var(--space-6);
+}
+
+.step-form > * + * {
+  margin-top: var(--space-5);
+}
+
+/* Tick box with its label beside it */
+.check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 2.75rem;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.check input {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: var(--color-primary);
+}
+
+/* Lists that can be added to (options, rules, details, links) */
+.list-editor {
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-border);
+}
+
+.list-title {
+  font-size: var(--text-base);
+  font-weight: 700;
+}
+
+.list-row {
+  margin-block: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.list-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+}
+
+.list-row-name {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.list-row-fields {
+  display: grid;
+  gap: var(--space-3) var(--space-4);
+  margin-top: var(--space-2);
+}
+
+/* Two columns inside a row when there is room */
+@media (min-width: 40rem) {
+  .list-row-fields {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.list-row-fields .field + .field {
+  margin-top: 0; /* the grid gap handles the spacing here */
+}
+
+.list-row-fields .field > label {
+  font-size: var(--text-sm);
+}
+
+/* Buttons that insert {{answer_name}} into a text box */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.chips-label {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.chip {
+  min-height: 2rem;
+  padding: 0.1rem var(--space-3);
+  background: var(--color-primary-soft);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  color: var(--color-primary-active);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--text-xs);
+}
+
+.chip:hover {
+  border-color: var(--color-primary);
+}
+
+/* Pop-up: choose the kind of step to add */
+.type-choices {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.type-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  text-align: left;
+  transition: border-color var(--transition), background var(--transition);
+}
+
+.type-choice:hover {
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary);
+}
+
+.type-choice span {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+/* 7. EDITOR: MAP, CHECKS, PREVIEW ------------------------------------------- */
+.map-scroll {
+  margin-top: var(--space-5);
+  overflow-x: auto; /* wide maps scroll sideways */
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.flow-map {
+  max-width: none; /* let it be wider than the box; the box scrolls */
+  font-family: var(--font-body);
+}
+
+.map-edge {
+  fill: none;
+  stroke: var(--color-border-strong);
+  stroke-width: 1.5;
+}
+
+.map-edge-back {
+  stroke-dasharray: 5 4;
+}
+
+.map-arrow-head {
+  fill: var(--color-border-strong);
+}
+
+.map-edge-label {
+  fill: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  /* a soft outline so the label stays readable where it crosses a line */
+  paint-order: stroke;
+  stroke: var(--color-bg);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.map-node {
+  cursor: pointer;
+}
+
+.map-node rect {
+  fill: var(--color-surface);
+  stroke: var(--color-border-strong);
+  stroke-width: 1.5;
+  transition: stroke var(--transition);
+}
+
+.map-node:hover rect,
+.map-node:focus-visible rect {
+  stroke: var(--color-primary);
+  stroke-width: 2.5;
+}
+
+.map-node:focus-visible {
+  outline: none;
+}
+
+.map-node-question rect {
+  fill: var(--color-primary-soft);
+}
+
+.map-node-branch rect {
+  fill: var(--color-surface-offset);
+  stroke-dasharray: 4 3;
+}
+
+.map-node-document rect {
+  fill: var(--color-notice-bg);
+}
+
+.map-node-outcome rect {
+  fill: var(--color-success-soft);
+}
+
+.map-node-loose rect {
+  stroke: var(--color-error);
+}
+
+.map-node-type {
+  fill: var(--color-text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.map-node-title {
+  fill: var(--color-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Checks */
+.checks-ok {
+  margin-top: var(--space-5);
+}
+
+.checks-title {
+  margin-top: var(--space-6);
+  font-size: var(--text-base);
+}
+
+.checks-list {
+  margin-top: var(--space-2);
+  list-style: none;
+}
+
+.check-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  width: 100%;
+  margin-top: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-left-width: 4px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+.checks-error .check-item {
+  border-left-color: var(--color-error);
+}
+
+.checks-warning .check-item {
+  border-left-color: var(--color-notice-border);
+}
+
+.check-item:hover {
+  background: var(--color-bg);
+}
+
+.check-where {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--color-text-muted);
+}
+
+/* Preview window */
+.dialog-wide {
+  width: min(48rem, calc(100vw - 1.5rem));
+  padding: 0;
+  background: var(--color-bg);
+}
+
+.preview-banner {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  background: var(--color-notice-bg);
+  border-bottom: 1px solid var(--color-notice-border);
+  color: var(--color-notice-text);
+  font-size: var(--text-sm);
+}
+
+.preview-banner h2 {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.preview-banner p {
+  flex: 1 1 14rem;
+}
+
+#preview-root {
+  padding: var(--space-2) var(--space-5) var(--space-6);
+}

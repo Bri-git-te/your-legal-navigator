@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Edit guide – Admin – Your Legal Navigator</title>
+    <!-- Ask search engines not to list the admin pages -->
+    <meta name="robots" content="noindex, nofollow" />
+    <!-- SECURITY: only load scripts, styles and fonts from this website, and
+         only talk to this site and Supabase. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co; base-uri 'self'; form-action 'self'; object-src 'none'" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="../css/base.css" />
+    <link rel="stylesheet" href="../css/site.css" />
+    <link rel="stylesheet" href="../css/admin.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to main content</a>
+
+    <header class="site-header">
+      <div class="wrap">
+        <a class="site-name" href="index.html">Your Legal Navigator <span class="admin-tag">Admin</span></a>
+        <nav class="site-nav admin-nav" aria-label="Admin">
+          <a href="../index.html" target="_blank" rel="noopener">View site</a>
+          <span id="admin-user" class="admin-user"></span>
+          <button type="button" id="sign-out" class="btn btn-secondary btn-small" hidden>Sign out</button>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main" class="wrap admin-main">
+      <!-- Shown only while js/config.js is empty -->
+      <p id="demo-banner" class="notice demo-banner" hidden>
+        <strong>Demo mode.</strong> No database is connected, so there is no sign-in and your changes are saved only in this browser. Nobody else can see them. See the README to connect the database.
+      </p>
+
+      <!-- THE EDITOR (admin-editor.js builds everything inside) -->
+      <div id="app" hidden>
+        <!-- Top bar: guide name, save status and the main buttons -->
+        <div class="editor-bar">
+          <div class="editor-bar-title">
+            <a class="back-link" href="index.html">&larr; All guides</a>
+            <h1 id="guide-name">Loading…</h1>
+            <p id="save-status" class="save-status" role="status"></p>
+          </div>
+          <div class="editor-bar-actions">
+            <button type="button" id="preview-button" class="btn btn-secondary">Preview</button>
+            <button type="button" id="save-button" class="btn btn-secondary">Save draft</button>
+            <button type="button" id="publish-button" class="btn btn-primary">Publish</button>
+          </div>
+        </div>
+
+        <div class="editor-layout">
+          <!-- Left: the list of steps -->
+          <nav class="editor-side" aria-label="Parts of this guide">
+            <div id="side-list"></div>
+          </nav>
+
+          <!-- Right: the form for whatever is selected on the left -->
+          <section class="editor-main" id="editor-main" aria-live="off"></section>
+        </div>
+      </div>
+    </main>
+
+    <!-- PREVIEW WINDOW: runs the guide exactly as a visitor would see it -->
+    <dialog id="preview-dialog" class="dialog-wide" aria-labelledby="preview-title">
+      <div class="preview-banner">
+        <h2 id="preview-title">Preview</h2>
+        <p>This is how visitors will see the guide. Nothing you enter here is saved.</p>
+        <button type="button" id="preview-close" class="btn btn-secondary btn-small">Close preview</button>
+      </div>
+      <div id="preview-root"></div>
+    </dialog>
+
+    <script defer src="../js/config.js"></script>
+    <script defer src="../data/sample-flows.js"></script>
+    <script defer src="../js/vendor/supabase.js"></script>
+    <script defer src="../js/util.js"></script>
+    <script defer src="../js/flow-engine.js"></script>
+    <script defer src="../js/store.js"></script>
+    <script defer src="../js/admin-store.js"></script>
+    <script defer src="../js/admin-common.js"></script>
+    <script defer src="../js/flow-runner.js"></script>
+    <script defer src="../js/flow-map.js"></script>
+    <script defer src="../js/admin-editor.js"></script>
+  </body>
+</html>
